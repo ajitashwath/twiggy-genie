@@ -1,0 +1,237 @@
+import asyncio
+import hashlib
+import hmac
+import json
+import secrets
+import sqlite3
+import time
+from collections import deque
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from mcp.server.fastmcp.exceptions import ToolError
+from pydantic import BaseModel, Field
+
+from agent import stream
+from commerce import Profile, db, init, mcp, order_history, profile, user, view_cart
+
+remote = mcp.streamable_http_app()
+
+
+@asynccontextmanager
+async def lifespan(app):
+    init()
+    async with mcp.session_manager.run():
+        yield
+
+
+app = FastAPI(lifespan=lifespan, debug=False)
+
+
+def digest(t):
+    return hashlib.sha256(t.encode()).hexdigest()
+
+
+def session(c, uid):
+    token = secrets.token_urlsafe(32)
+    c.execute(
+        "INSERT INTO sessions VALUES(?,?,?)", (digest(token), uid, time.time() + 86400)
+    )
+    return {"token": token}
+
+
+public = {"/api/signup", "/api/login", "/api/eval/token"}
+
+
+class Auth:
+    def __init__(self, app):
+        self.app = app
+        self.attempts = deque()
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        req = Request(scope)
+        path = scope["path"].rstrip("/")
+        if path in public:
+            now = time.monotonic()
+            while self.attempts and self.attempts[0][0] < now - 60:
+                self.attempts.popleft()
+            key = (req.client.host if req.client else "local", path)
+            if sum(k == key for _, k in self.attempts) >= (
+                160 if path == "/api/eval/token" else 20
+            ):
+                return await JSONResponse({"detail": "Try again in a minute"}, 429)(
+                    scope, receive, send
+                )
+            self.attempts.append((now, key))
+        if path.startswith(("/api/", "/mcp")) and path not in public:
+            scheme, _, token = req.headers.get("authorization", "").partition(" ")
+            with db() as c:
+                row = c.execute(
+                    "SELECT uid FROM sessions WHERE hash=? AND expiry>?",
+                    (digest(token), time.time()),
+                ).fetchone()
+            if scheme.lower() != "bearer" or not row:
+                return await JSONResponse(
+                    {"detail": "Sign in again"},
+                    401,
+                    headers={"WWW-Authenticate": "Bearer"},
+                )(scope, receive, send)
+            marker = user.set(row["uid"])
+            try:
+                return await self.app(scope, receive, send)
+            finally:
+                user.reset(marker)
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(Auth)
+
+
+@app.post("/api/eval/token")
+def guest(p: Profile):
+    with db() as c:
+        return session(
+            c,
+            c.execute(
+                "INSERT INTO users(profile) VALUES(?)", (p.model_dump_json(),)
+            ).lastrowid,
+        )
+
+
+class Credentials(BaseModel):
+    email: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", max_length=254)
+    password: str = Field(min_length=8, max_length=256)
+
+
+class Signup(Credentials):
+    profile: Profile = Profile()
+
+
+def password(value, salt):
+    return salt + hashlib.scrypt(
+        value.encode(), salt=salt, n=32768, r=8, p=1, maxmem=67108864
+    )
+
+
+@app.post("/api/signup")
+def signup(body: Signup):
+    hashed = password(body.password, secrets.token_bytes(16))
+    try:
+        with db() as c:
+            return session(
+                c,
+                c.execute(
+                    "INSERT INTO users(email,password,profile) VALUES(?,?,?)",
+                    (body.email.lower(), hashed, body.profile.model_dump_json()),
+                ).lastrowid,
+            )
+    except sqlite3.IntegrityError:
+        raise HTTPException(409, "Email already in use")
+
+
+@app.post("/api/login")
+def login(body: Credentials):
+    with db() as c:
+        row = c.execute(
+            "SELECT * FROM users WHERE email=?", (body.email.lower(),)
+        ).fetchone()
+    stored = row["password"] if row else bytes(80)
+    if not hmac.compare_digest(password(body.password, stored[:16]), stored) or not row:
+        raise HTTPException(401, "Invalid email or password")
+    with db() as c:
+        return session(c, row["id"])
+
+
+@app.post("/api/logout")
+def logout(request: Request):
+    with db() as c:
+        c.execute(
+            "DELETE FROM sessions WHERE hash=?",
+            (digest(request.headers["authorization"].split(" ")[1]),),
+        )
+    return {"ok": True}
+
+
+@app.get("/api/profile")
+def read_profile():
+    with db() as c:
+        return profile(c)
+
+
+@app.put("/api/profile")
+def save_profile(p: Profile):
+    with db() as c:
+        c.execute(
+            "UPDATE users SET profile=?,cart='{}',preview=NULL,conversation='{}' WHERE id=?",
+            (p.model_dump_json(), user.get()),
+        )
+    return p
+
+
+@app.get("/api/cart")
+def read_cart():
+    return view_cart()
+
+
+@app.get("/api/orders")
+def orders():
+    return order_history()
+
+
+@app.post("/api/tools/{name}")
+async def execute(name: str, args: dict):
+    try:
+        _, payload = await mcp.call_tool(name, args)
+        return payload
+    except ToolError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/events")
+async def events():
+    async def updates():
+        last = None
+        for i in range(300):
+            history = [o.model_dump() for o in order_history()]
+            snapshot = {"orders": history, "cart": view_cart().model_dump()}
+            if snapshot != last:
+                yield "data: " + json.dumps(snapshot) + "\n\n"
+                last = snapshot
+            elif i % 10 == 0:
+                yield ": ping\n\n"
+            await asyncio.sleep(1)
+
+    return StreamingResponse(
+        updates(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+class Message(BaseModel):
+    message: str = Field(min_length=1, max_length=1500)
+
+
+locks = [asyncio.Lock() for _ in range(128)]
+
+
+@app.post("/api/chat")
+async def chat(body: Message):
+    async def generate():
+        async with locks[user.get() % len(locks)]:
+            async for event in stream(body.message):
+                yield event
+
+    return StreamingResponse(
+        generate(),
+        media_type="application/x-ndjson",
+        headers={"X-Accel-Buffering": "no"},
+    )
+
+
+app.router.routes.extend(remote.routes)
+app.mount("/", StaticFiles(directory="web", html=True))

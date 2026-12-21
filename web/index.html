@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Twiggy Genie</title><link rel="stylesheet" href="/style.css"></head>
+<body>
+<header><div class="bar">
+<strong><svg><use href="/art.svg#genie"/></svg>Twiggy<span>Genie</span></strong>
+<button id="locationBtn"><i data-icon="pin"></i><span id="city">Bengaluru</span>⌄</button>
+<div class="space"></div>
+<button id="historyBtn"><i data-icon="clock"></i> Orders</button>
+<button id="profileBtn"><i data-icon="user"></i><span id="accountName">Guest</span>⌄</button>
+<button id="mobileCart"><i data-icon="bag"></i><b id="mobileCount">0</b></button>
+</div></header>
+<main>
+<section id="chat">
+<div class="toolbar"><span class="dot"></span> Genie online <div class="space"></div><button id="newChat"><i data-icon="plus"></i> New chat</button></div>
+<div id="feed" aria-live="polite">
+<div id="welcome">
+<svg class="mascot"><use href="/art.svg#genie"/></svg>
+<h1>What are you craving?</h1>
+<p>I’m Genie, your food ordering assistant.</p>
+<div id="ideas">
+<button data-prompt="Order something spicy under ₹300"><svg><use href="/art.svg#noodles"/></svg>Something spicy<small>Under ₹300</small></button>
+<button data-prompt="Find me a dosa in 30 minutes"><svg><use href="/art.svg#dosa"/></svg>A quick dosa<small>Within 30 min</small></button>
+<button data-prompt="Order a dessert under ₹200"><svg><use href="/art.svg#sweet"/></svg>Something sweet<small>Under ₹200</small></button>
+</div>
+</div>
+</div>
+<div class="bottom">
+<div id="prefs"></div>
+<form id="composer"><input id="message" maxlength="1500" autocomplete="off" aria-label="Message Genie" placeholder="Tell Genie what you’d like to eat…" required><button type="button" id="mic" title="Voice order" aria-label="Voice order"><i data-icon="mic"></i></button><button id="send" title="Send" aria-label="Send"><i data-icon="arrow"></i></button></form>
+<small>Genie will always ask before placing an order.</small>
+</div>
+</section>
+<aside><h2><i data-icon="bag"></i> Your cart <b id="count">0</b><button id="closeCart">×</button></h2>
+<div id="cart"></div>
+<div class="guard"><i data-icon="shield"></i><div><b>Preference checks on</b><small>Every dish is checked against your diet and listed allergens.</small></div></div>
+</aside>
+</main>
+<dialog><button id="close" aria-label="Close">×</button><div id="modal"></div></dialog>
+<script src="/app.js"></script></body></html>
