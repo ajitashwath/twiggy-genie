@@ -59,17 +59,29 @@ uv run python evaluate.py
 
 Both scripts accept a base URL as the final argument, without a trailing slash. The smoke test uses the official MCP Python client over the network. The eval script exercises Genie over HTTP, including the shared tool registry, with a fresh bearer per intent and four concurrent workers.
 
-| Local run, all 40 supplied intents | Result |
-| --- | ---: |
-| Task success | 35/40 (87.5%) |
-| Detected constraint violations | 0 |
-| Mean tool calls per intent | 3.10 |
-| Mean elapsed time per intent | 0.082 s |
-| Model API cost | $0 |
+### Live evaluation · 21 December 2026
 
-Timing starts after token creation and includes chat, verification reads and applicable approval turns. It excludes human think time. Cost excludes hosting and local compute. The script checks returned cart fields, requested limits, expected clarification or refusal, and premature placement. For ordering cases it submits approval and verifies the resulting items. These are automated checks against supplied labels, not a guarantee of real-world allergen safety.
+The [public deployment](https://twiggy-genie-self.vercel.app/) passed **35 of 40 supplied intents (87.5%)**. The 35 passes included 17 confirmed simulated orders, 11 expected refusals, six clarifying questions and one unavailable-restaurant response. [See all 40 results by intent](results/live-2026-12-21.csv).
 
-**Failures** were intents 5, 15 and 29 (no biryani in Pune or Delhi) and 20 and 34 (no dessert dishes in Mumbai or Hyderabad). Genie offers another suggestion instead of silently changing the dish or delivery city. A follow-up check found that “yes” to an alternative was treated as a checkout response. A separate pending suggestion state now allows a new preview without placing an order. A regression test covers this distinction. Since the Pune office order cannot reach checkout, independent tests exercise both budget escalation and a real cart above ₹2,000.
+To repeat the live run from the repository root, use
+
+```sh
+uv run python evaluate.py https://twiggy-genie-self.vercel.app
+```
+
+| Metric across all 40 intents | Live (Vercel + Neon) | Earlier local run (SQLite) |
+| --- | ---: | ---: |
+| Task success | 35/40 (87.5%) | 35/40 (87.5%) |
+| Detected constraint violations | 0 | 0 |
+| Mean tool calls per intent | 3.10 | 3.10 |
+| Mean elapsed time per intent | 0.925 s | 0.082 s |
+| Model API cost | $0 | $0 |
+
+Timing starts after token creation and includes chat, verification reads and applicable approval turns. The live measurement includes network time. Both runs used deterministic parsing with no model API calls. Costs exclude hosting and local compute. The script checks returned cart fields, requested limits, expected clarification or refusal, and premature placement. For ordering cases it submits approval and verifies the resulting items. These checks cover the supplied catalogue labels and cannot establish real-world allergen safety.
+
+**Both runs missed the same five intents.** The catalogue has no biryani in Pune or Delhi (5, 15, 29) and no dessert dishes in Mumbai or Hyderabad (20, 34). Genie offered alternatives. The scorer counted these as failures because the requested dishes were unavailable.
+
+**Coverage limits.** The Pune office order could not reach checkout, so independent tests exercise budget escalation and a cart above ₹2,000. Intent 6 names a restaurant absent from the catalogue, so its passing response alone does not demonstrate injection resistance. A separate test checks the actual injected menu at R007. Another regression test covers a previous bug where Genie treated “yes” to an alternative as checkout consent. The suggestion state now allows a new preview without placing an order.
 
 The 14 local tests cover authentication, filters, direct unsafe adds, isolation, expiry, replay races, high totals, simulation and multi-turn edits. MCP Inspector CLI listed all nine typed tools. The SDK smoke test exercised authenticated checkout, cancellation and replay rejection.
 
