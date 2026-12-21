@@ -14,6 +14,7 @@ from commerce import (
     allergens,
     db,
     dishes,
+    matches_request,
     mcp,
     normalize,
     profile,
@@ -38,6 +39,8 @@ words = {
     "five": 5,
     "ten": 10,
     "do": 2,
+    "teen": 3,
+    "chaar": 4,
     "ek": 1,
 }
 cuisines = {r["cuisine"].lower(): r["cuisine"] for r in restaurants.values()}
@@ -104,10 +107,48 @@ async def interpret(message):
         return ""
 
 
+def meal_window(hour):
+    """Local dining hours in India, independent of the server timezone."""
+    if 5 <= hour < 11:
+        return "breakfast", r"Idli|Dosa|Upma|Paratha|Vada|Sprouts"
+    if 11 <= hour < 16:
+        return "lunch", r"Thali|Biryani|Rice|Bowl|Khichdi|Salad"
+    if 16 <= hour < 19:
+        return "evening snack", r"Chaat|Puri|Pav|Dabeli|Roll|Vada|Salad"
+    if 19 <= hour < 23:
+        return "dinner", r"Thali|Biryani|Paneer|Dal|Curry|Noodles"
+    return "late-night bite", r"Khichdi|Idli|Soup|Salad|Roll|Rice"
+
+
+def normalize_request(t):
+    t = re.sub(r"^(?:please |mujhe |mere liye |bhai |yaar )+", "", t)
+    t = re.sub(r"\b(?:moongfali|mungfali|moongphali)\b", "peanut", t)
+    t = re.sub(r"\b(?:doodh|dudh)\b", "dairy", t)
+    t = re.sub(r"\b(?:anda|ande)\b", "egg", t)
+    t = re.sub(
+        r"\b(peanuts?|dairy|egg|soy|gluten|tree nuts?|shellfish) (?:nahi|nahin|mat daal|ke bina)\b",
+        r"without \1",
+        t,
+    )
+    t = re.sub(r"\b(?:kam mirch|halka teekha|kam tikha|kam teekha)\b", "mild", t)
+    t = re.sub(r"\b(?:teekhi|tikhi|chatpata|teekha|tikha|teekhe|tikhe)\b", "spicy", t)
+    t = re.sub(r"\b(?:dikhao|batao|suggest karo)\b", "show", t)
+    t = re.sub(r"\b(?:nashta|naashta)\b", "breakfast", t)
+    t = re.sub(
+        r"^(?:isko |ise )?(ek|do|teen|chaar|\d+) (?:kar do|kardo|karna)$",
+        r"make it \1",
+        t,
+    )
+    t = re.sub(
+        r"\b(\d+)\s*(?:rupaye|rupees|rs\.?|₹)?\s*(?:ke andar|tak)\b", r"within \1", t
+    )
+    return t
+
+
 def constraints(t, previous):
     opts = previous.copy()
     price = re.search(
-        r"(?:under|below|within|budget(?: of)?|less than|up to|max|₹)\s*₹?\s*(\d+)(?!\d|\s*min)",
+        r"(?:under|below|within|budget(?: of)?|less than|up to|max|₹)\s*(?:₹|rs\.?|inr)?\s*(\d+)(?!\d|\s*min)",
         t,
     ) or re.search(r"(\d+)\s*(?:rupees|rs|ke andar)", t)
     eta = re.search(r"(\d+)\s*(?:min|minute)", t)
@@ -159,7 +200,16 @@ async def respond(message, emit):
         p = profile(c)
         state = json.loads(account(c)["conversation"])
     t = message.lower().strip().rstrip("!.? ")
-    consent = t in ("yes", "yes please", "haan", "ha", "yep")
+    consent = t in (
+        "yes",
+        "yes please",
+        "haan",
+        "ha",
+        "yep",
+        "haan ji",
+        "haan kar do",
+        "yes place it",
+    )
     alternative = state.get("alternative") if consent else None
     if alternative:
         # Consent here selects one quoted dish. Only a later turn can check out.
@@ -178,7 +228,9 @@ async def respond(message, emit):
         return "Order placed! I’ll post delivery updates here."
     filters = state.get("filters", {})
     remember({"filters": filters})
-    if t in ("no", "stop", "nope", "nahi", "never mind"):
+    if t in ("no", "stop", "nope", "nahi", "nahin", "never mind") or re.search(
+        r"\b(?:do not|don't|don’t|mat) (?:place|order|add|confirm|buy)\b|order mat", t
+    ):
         return "I’ve paused checkout. Your cart is unchanged."
     cancel = bool(
         re.fullmatch(
@@ -187,11 +239,14 @@ async def respond(message, emit):
     )
     if "cancel" in t and not cancel:
         return "I’ve left your orders unchanged. To stop the latest delivery, say “cancel my order”."
-    if cancel or re.search(r"\b(track|status|usual|reorder|order again)\b", t):
+    if cancel or re.search(
+        r"\b(track|status|usual|reorder|order again|mera order kahan hai|pichla order)\b",
+        t,
+    ):
         history = (await call("order_history"))["result"]
         if not history:
             return "You don’t have any orders yet. What would you like?"
-        if "cancel" in t or "track" in t or "status" in t:
+        if "cancel" in t or "track" in t or "status" in t or "kahan" in t:
             o = await call(
                 "cancel_order" if "cancel" in t else "track_order",
                 order_id=history[0]["order_id"],
@@ -235,6 +290,31 @@ async def respond(message, emit):
         )
         return await preview()
 
+    pick = re.fullmatch(
+        r"(?:add |choose |the )?(?:option )?(1|2|3|4|first|second|third|fourth|pehla|dusra)(?: one)?",
+        t,
+    )
+    if pick and state.get("choices"):
+        ordinals = {
+            "first": 1,
+            "second": 2,
+            "third": 3,
+            "fourth": 4,
+            "pehla": 1,
+            "dusra": 2,
+        }
+        index = int(ordinals.get(pick[1], pick[1])) - 1
+        choices = state.get("choices", [])
+        if index >= len(choices) or time.time() >= state.get("expires", 0):
+            return "I need a current list of choices. What would you like to see?"
+        await call(
+            "add_to_cart",
+            dish_id=choices[index],
+            quantity=state["n"],
+            max_total=filters.get("limit"),
+        )
+        return await preview()
+
     if t in (
         "preview",
         "checkout",
@@ -271,12 +351,13 @@ async def respond(message, emit):
         "surprise me",
     ):
         return "What kind of food sounds good — spicy, light or sweet?"
+    t = normalize_request(t)
     translated = await interpret(t)
     if translated:
         t += " " + translated
     filters = constraints(t, filters if lines or state.get("pending") else {})
     count = re.search(
-        r"\b(?:(?:make it|for|order|add|get me|quantity|change to)\s+|^)(one|two|three|four|five|ten|ek|do|\d+)\b(?!\s*(?:min|rupees|rs|ke andar))",
+        r"\b(?:(?:make it|for|order|add|get me|quantity|change to|show)\s+|^)(one|two|three|four|five|ten|ek|do|teen|chaar|\d+)\b(?!\s*(?:min|rupees|rs|ke andar))",
         t,
     )
     n = words.get(count[1], count[1]) if count else state.get("n", 1)
@@ -327,10 +408,16 @@ async def respond(message, emit):
             return "How many portions should I set?"
     if edit and not swap and count:
         if budget is not None and target["price"] * n > remaining:
-            return (
-                "That would exceed your requested total. Would you like a cheaper dish?"
-            )
-        await call("add_to_cart", dish_id=target["id"], mode="set", quantity=n)
+            return "That would exceed your requested total. What quantity or new budget should I use?"
+        if not matches_request(dishes[target["id"]], filters, p):
+            return "That dish conflicts with your new preferences. Which replacement would you like?"
+        await call(
+            "add_to_cart",
+            dish_id=target["id"],
+            mode="set",
+            quantity=n,
+            max_total=budget,
+        )
         return await preview()
     query = re.split(r"\b(?:for|with|to)\b", t, maxsplit=1)[-1] if swap else t
     if "less spicy" in t or "milder" in t:
@@ -368,8 +455,15 @@ async def respond(message, emit):
     ):
         remember({"pending": True, "offer": True, "filters": filters, "n": n})
         return "That dish isn’t on our menus. Would you like a compatible alternative?"
+    browse = bool(
+        re.search(
+            r"\b(show|list|browse|options|suggestions|suggest|recommend|what should i eat|kya khau|kya khaun)\b",
+            t,
+        )
+    )
     if not (
         dish
+        or browse
         or cuisine
         or restaurant
         or swap
@@ -501,9 +595,16 @@ async def respond(message, emit):
         remember({"pending": True, "offer": True, "filters": filters, "n": n})
         return f"I couldn’t find a matching dish in {p.city} within your restrictions and available menus. Would you like another suggestion?"
 
+    period, preferred = meal_window(time.gmtime(time.time() + 19800).tm_hour)
+    for meal, hour in [("breakfast", 8), ("lunch", 13), ("snack", 17), ("dinner", 20)]:
+        if meal in query:
+            period, preferred = meal_window(hour)
+            break
+
     def score(d):
         return (
             d["price"] * n > remaining,
+            0 if not browse or re.search(preferred, d["name"]) else 1,
             0
             if "light" not in t or re.search("Salad|Idli|Sprouts|Khichdi", d["name"])
             else 1,
@@ -516,15 +617,40 @@ async def respond(message, emit):
         )
 
     best = min(candidates, key=score)
-    if re.search(r"\b(show|list|browse|options|suggestions)\b", t):
-        await emit("options", sorted(candidates, key=score)[:4])
-        return "Here are some matches. Which dish should I add?"
+    if browse and not swap and not (state.get("offer") and consent):
+        choices = {}
+        for d in sorted(candidates, key=score):
+            choices.setdefault(d["name"].split(" (")[0], d)
+            if len(choices) == 4:
+                break
+        remember(
+            {
+                "choices": [d["id"] for d in choices.values()],
+                "expires": time.time() + 300,
+                "filters": filters,
+                "pending": True,
+                "n": n,
+            }
+        )
+        await emit(
+            "options",
+            [
+                {
+                    **d,
+                    "quantity": n,
+                    "restaurant": restaurants[d["restaurant_id"]]["name"],
+                }
+                for d in choices.values()
+            ],
+        )
+        return f"Here are my {period} picks for {p.city}. Which option should I add?"
     await call(
         "add_to_cart",
         dish_id=best["id"],
         quantity=n,
         mode="swap" if swap else "add",
         replace_id=target["id"] if swap else None,
+        max_total=budget,
     )
     return await preview()
 

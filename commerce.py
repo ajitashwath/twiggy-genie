@@ -153,6 +153,7 @@ def init():
     CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY,uid INTEGER REFERENCES users(id),expiry REAL);
     CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY,uid INTEGER REFERENCES users(id),snapshot TEXT,created REAL,cancelled INTEGER DEFAULT 0);
     CREATE INDEX IF NOT EXISTS history ON orders(uid,created);
+    CREATE TABLE IF NOT EXISTS invitations(hash TEXT PRIMARY KEY,uid INTEGER UNIQUE REFERENCES users(id),restaurant TEXT,expires REAL,limits TEXT);
     """
     with db() as c:
         if POSTGRES:
@@ -325,9 +326,14 @@ class Cart(BaseModel):
 
 
 def cart(c, items=None):
-    if items is None:
-        items = json.loads(account(c)["cart"])
-    p = profile(c)
+    row = account(c)
+    return price_cart(
+        Profile.model_validate_json(row["profile"]),
+        json.loads(row["cart"]) if items is None else items,
+    )
+
+
+def price_cart(p, items):
     lines = []
     restaurant = ""
     for key, n in items.items():
@@ -358,6 +364,20 @@ def cart(c, items=None):
     )
 
 
+def matches_request(d, limits, p):
+    return (
+        safe(d, limits.get("diet", "nonveg"), limits.get("exclude_allergens", []))
+        and (not limits.get("veg") or d["veg_type"] == "veg")
+        and limits.get("min_spice", 1) <= d["spice_level"] <= limits.get("max_spice", 5)
+        and d["prep_minutes"] + travel(restaurants[d["restaurant_id"]], p)
+        <= limits.get("max_eta", float("inf"))
+    )
+
+
+def close_invite(c):
+    c.execute("DELETE FROM invitations WHERE uid=?", (user.get(),))
+
+
 @mcp.tool()
 def view_cart() -> Cart:
     """View current items and total in rupees."""
@@ -377,7 +397,9 @@ def add_to_cart(
 ) -> Cart:
     """Increment quantity. Use set with zero to remove. swap replaces replace_id atomically. Optional require_empty and max_total guard quoted additions. Changes invalidate confirmations."""
     with db() as c:
-        items = json.loads(account(c)["cart"])
+        row = account(c)
+        items = json.loads(row["cart"])
+        previous = dishes[next(iter(items))]["restaurant_id"] if items else None
         if require_empty and items:
             raise ValueError("Cart changed. Review it before adding this suggestion.")
         if (
@@ -398,9 +420,21 @@ def add_to_cart(
         result = cart(c, items)
         if max_total is not None and result.total > max_total:
             raise ValueError("This would exceed the quoted total. Please review again.")
+        if not items or previous != result.items[0].restaurant_id:
+            close_invite(c)
+        filters = json.loads(row["conversation"]).get("filters", {}) if items else {}
+        # Direct quantity edits from the cart panel must keep an explicit
+        # conversational price ceiling, even after a previous edit.
+        if (
+            mode == "set"
+            and quantity
+            and max_total is None
+            and result.total > filters.get("limit", float("inf"))
+        ):
+            raise ValueError("This quantity exceeds your requested budget.")
         c.execute(
-            "UPDATE users SET cart=?,preview=NULL,conversation='{}' WHERE id=?",
-            (json.dumps(items), user.get()),
+            "UPDATE users SET cart=?,preview=NULL,conversation=? WHERE id=?",
+            (json.dumps(items), json.dumps({"filters": filters}), user.get()),
         )
         return result
 
@@ -474,6 +508,7 @@ def place_order(confirmation_id: str) -> Placement:
                 message=f"₹{current.total} exceeds {limit}. Say yes again to approve this total.",
             )
         oid = secrets.token_hex(8)
+        close_invite(c)
         c.execute(
             "INSERT INTO orders VALUES(?,?,?,?,0)",
             (oid, user.get(), current.model_dump_json(), time.time()),

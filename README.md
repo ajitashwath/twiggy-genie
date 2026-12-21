@@ -2,6 +2,8 @@
 
 **[Open Genie](https://twiggy-genie-self.vercel.app/)** · [API docs](https://twiggy-genie-self.vercel.app/docs) · [Health](https://twiggy-genie-self.vercel.app/health)
 
+**[Judging walkthrough](WALKTHROUGH.md)** · [Architecture](ARCHITECTURE.md) · [Live chat results](results/live-submission.csv) · [MCP simulation](results/mcp-submission.csv)
+
 The public demo runs on Vercel Hobby with Neon Free PostgreSQL. Use synthetic details only. The first request after inactivity may take longer while compute wakes up.
 
 A simulated food-ordering assistant for Bengaluru, Chennai, Delhi, Hyderabad, Mumbai and Pune. The browser and external MCP clients share a catalogue of 120 restaurants and 3,000 dishes, authenticated carts and a two-stage checkout for high totals. No payment or real delivery occurs.
@@ -20,6 +22,13 @@ Open [Genie](http://127.0.0.1:8000/). The first visit creates a guest with a veg
 Try “order something spicy under ₹300 that arrives in 30 minutes, no peanuts, I'm vegetarian”. Inspect a tool call by clicking its name. Try “make it two”, “swap the paneer for something less spicy” after adding paneer, or “my usual” after an order. Reply **yes** only after reviewing the preview. The cart and order updates use server-sent events. The microphone uses browser speech recognition and reads the response aloud where supported. Limited Hinglish includes “ek dosa”, “teekha”, “kam teekha” and “haan”.
 
 The default agent uses deterministic language rules and MCP tools without a paid API. To enable optional Gemini paraphrasing, set both `TWIGGY_MODEL` to a Gemini model ID and `GEMINI_API_KEY` on the server. This sends the request text to Gemini. Consent, tool selection and safety checks remain local. Model mode falls back to local parsing on provider errors and was not used for the reported tests.
+
+## Try the live features
+
+- **Meal suggestions.** Select **What’s good right now?** to see up to four compatible choices ranked for the current meal period in India. Choose a numbered option to see the full preview. Suggestions expire after five minutes.
+- **Hinglish.** Try “Mujhe do teekhe dosa dikhao, 800 ke andar, moongfali nahi”, then “pehla” and “isko ek kar do”. “Haan ji” confirms the current preview. This is a limited phrase vocabulary.
+- **Group orders.** Start a cart and select **Invite friends → Create invitation link**. Anyone with the link can add eligible dishes from that restaurant for 30 minutes. Set both profiles before adding items. Only the host can place the order. **Stop sharing** revokes the invitation.
+- **Voice.** Use the microphone on a browser with Web Speech recognition and synthesis enabled. Browser support and microphone permission vary. Recognition may send audio to the browser provider.
 
 ## Connect an MCP client
 
@@ -55,9 +64,10 @@ Run these commands in a second terminal with the local server running. Use a dis
 uv run python -m pytest -q
 uv run python smoke.py
 uv run python evaluate.py
+uv run python check_submission.py
 ```
 
-Both scripts accept a base URL as the final argument, without a trailing slash. The smoke test uses the official MCP Python client over the network. The eval script exercises Genie over HTTP, including the shared tool registry, with a fresh bearer per intent and four concurrent workers.
+These scripts accept a base URL without a trailing slash. The smoke test uses the official MCP Python client over the network. The eval script exercises Genie over HTTP, including the shared tool registry, with a fresh bearer per intent and four concurrent workers. The submission checks exercise account creation, login, profile persistence, logout, two-user group contributions, revocation, reordering, Hinglish and meal suggestions. They create a synthetic account and simulated orders.
 
 ### Live MCP simulation · 21 December 2026
 
@@ -85,14 +95,14 @@ An optional second argument specifies a CSV report path. The script exits with a
 
 ### Live evaluation · 21 December 2026
 
-The [public deployment](https://twiggy-genie-self.vercel.app/) passed **35 of 40 supplied intents (87.5%)** after the substitution update. The original scorer and catalogue are unchanged. The 35 passes include 17 confirmed simulated orders, 11 expected refusals or alternatives, six clarification questions and one unavailable-restaurant response. See the [rerun](results/live-2026-12-21-rerun.csv) and [original results](results/live-2026-12-21.csv) by intent.
+The [public deployment](https://twiggy-genie-self.vercel.app/) passed **35 of 40 supplied intents (87.5%)** on the submission build. The original scorer and catalogue are unchanged. The 35 passes include 17 confirmed simulated orders, 11 expected refusals or alternatives, six clarification questions and one unavailable-restaurant response. Compare the [submission run](results/live-submission.csv), [earlier rerun](results/live-2026-12-21-rerun.csv) and [original results](results/live-2026-12-21.csv) by intent.
 
-| Metric across all 40 intents | Live rerun | First live run | Earlier local run |
+| Metric across all 40 intents | Submission build | First live run | Earlier local run |
 | --- | ---: | ---: | ---: |
 | Task success | 35/40 (87.5%) | 35/40 (87.5%) | 35/40 (87.5%) |
 | Detected constraint violations | 0 | 0 | 0 |
 | Mean tool calls per intent | 3.50 | 3.10 | 3.10 |
-| Mean elapsed time per intent | 1.113 s | 0.925 s | 0.082 s |
+| Mean elapsed time per intent | 0.994 s | 0.925 s | 0.082 s |
 | Model API cost | $0 | $0 | $0 |
 
 Timing starts after token creation and includes chat, verification reads and applicable approval turns. Live measurements include network time. All runs used deterministic parsing with no model API calls. Costs exclude hosting and local compute. The scorer checks cart fields, requested limits, clarification or refusal, premature placement and resulting order items. These checks cover supplied catalogue labels and cannot establish real-world allergen safety.
@@ -120,7 +130,7 @@ uv run python check_alternatives.py https://twiggy-genie-self.vercel.app
 
 **Coverage limits.** Intent 5’s substitute costs less than ₹2,000. Independent tests exercise the higher threshold with an available dish. Intent 6 names a restaurant absent from the catalogue, so its response alone cannot demonstrate injection resistance. A separate test checks the injected menu at R007.
 
-All 21 local tests passed. The live MCP SDK smoke test verified nine typed tools, authenticated checkout, cancellation and replay rejection.
+All 26 local tests passed. The live MCP SDK smoke test verified nine typed tools, authenticated checkout, cancellation and replay rejection. The [submission MCP rerun](results/mcp-submission.csv) passed all 15 simulated scenarios over 185 tool calls. The production account, group and chat checks also passed.
 
 ## Deploy
 

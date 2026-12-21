@@ -58,6 +58,7 @@ async function cart(){
  node(row,'','Total','b');node(row,'','₹'+c.total,'b')
  if(c.over_budget||c.requires_second_confirmation)node(box,'notice','Two approvals needed for this total.')
  button(box,'Review order',()=>ask('Preview'),'primary')
+ button(box,'Invite friends',shareCart,'share')
  button(box,'Clear cart',()=>ask('Clear cart'))
 }
 async function ask(text){
@@ -75,9 +76,7 @@ async function ask(text){
    }
    if(event==='preview')preview=true
    if(event==='alternative')alternative=true
-   if(event==='options')for(const d of data)button(feed,d.name+' · ₹'+d.price+' · '+d.eta_minutes+' min',async()=>{
-    try{await api('tools/add_to_cart',{dish_id:d.id});ask('Preview')}catch(e){post('notice',e.message)}
-   },'choice')
+   if(event==='options')data.forEach((d,i)=>button(feed,(i+1)+'. '+d.quantity+' × '+d.name+' · ₹'+d.price*d.quantity+' · '+d.eta_minutes+' min · '+d.restaurant,()=>ask('Option '+(i+1)),'choice'))
    if(event==='text'){reply??=post('bubble','');reply.textContent+=data}
    feed.scrollTop=feed.scrollHeight
   })
@@ -94,6 +93,53 @@ async function ask(text){
 function show(title){
  modal.replaceChildren();node(modal,'',title,'h2')
  if(!dialog.open)dialog.showModal()
+}
+function shareCart(){
+ show('Group order')
+ node(modal,'','Friends with the link can add dishes from this restaurant for 30 minutes, up to your budget. Only you can review and place the order.','p')
+ node(modal,'','Creating a new link replaces the previous one.','small')
+ const result=node(modal,'')
+ button(modal,'Create invitation link',async()=>{
+   try{
+    const {invite}=await api('group/create',{})
+    result.replaceChildren()
+    const link=node(result,'','','input')
+    link.readOnly=true;link.value=location.origin+'/#join='+invite
+    link.setAttribute('aria-label','Group invitation link')
+    const copy=button(result,'Copy link',async()=>{
+     try{await navigator.clipboard.writeText(link.value);copy.textContent='Copied'}
+     catch{link.focus();link.select();copy.textContent='Select and copy the link'}
+    },'share')
+   }catch(e){result.textContent=e.message}
+ },'primary')
+ button(modal,'Stop sharing',async()=>{
+   try{await api('group/close',{});result.textContent='All invitations to this cart have ended.'}
+   catch(e){result.textContent=e.message}
+ })
+}
+async function joinCart(invite){
+ show('Join a group order')
+ try{
+  const data=await api('group/menu',{invite})
+  node(modal,'',data.restaurant+' · '+data.city,'b')
+  node(modal,'','The host reviews and places the order. Menu choices follow both profiles and the remaining budget.','p')
+  button(modal,'Check my preferences · '+p.diet+' · '+(p.allergens.join(', ')||'No exclusions'),profile,'share')
+  if(!data.dishes.length)node(modal,'notice','No dishes fit the current group order.')
+  const status=node(modal,'')
+  for(const d of data.dishes){
+   const line=node(modal,'line')
+   const row=node(line,'row')
+   node(row,'',d.name+' · ₹'+d.price,'b')
+   const add=button(row,'Add',async()=>{
+    add.disabled=true
+    try{
+     await api('group/add',{invite,dish_id:d.id,quantity:1})
+     add.textContent='Added';status.textContent=d.name+' added to the group cart.'
+    }catch(e){add.textContent='Unavailable';status.textContent=e.message;modal.scrollIntoView()}
+   },'primary')
+   node(line,'',d.veg_type+' · '+(d.allergens.join(', ')||'No listed allergens'),'small')
+  }
+ }catch(e){node(modal,'error',e.message)}
 }
 function auth(signup){
  show(signup?'Create an account':'Log in')
@@ -147,7 +193,13 @@ async function listen(){
  while(true){
   try{
    await read(await api('events',null,'GET',true),({orders,cart:updated})=>{
-    if(JSON.stringify(updated)!==JSON.stringify(cartData))cart()
+    if(JSON.stringify(updated)!==JSON.stringify(cartData)){
+     if(!busy&&cartData&&updated.total>cartData.total){
+      document.querySelectorAll('.actions,.choice').forEach(x=>x.remove())
+      post('notice','Cart updated. Review the new total before ordering.')
+     }
+     cart()
+    }
     for(const o of orders){
      if(lastOrders[o.order_id]&&lastOrders[o.order_id]!==o.status)post('notice',o.restaurant+' · '+o.status.replaceAll('_',' '))
      lastOrders[o.order_id]=o.status
@@ -184,5 +236,12 @@ async function init(){
   s.start()
  }
  await cart();listen()
+ const openInvitation=()=>{
+  const invite=new URLSearchParams(location.hash.slice(1)).get('join')
+  if(invite)joinCart(invite)
+ }
+ window.addEventListener('hashchange',openInvitation)
+ dialog.addEventListener('close',()=>{if(location.hash.startsWith('#join='))window.history.replaceState(null,'',location.pathname)})
+ openInvitation()
 }
 init().catch(e=>post('notice',e.message))

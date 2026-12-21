@@ -16,7 +16,23 @@ from psycopg.errors import UniqueViolation
 from pydantic import BaseModel, Field
 
 from agent import stream
-from commerce import Profile, db, init, mcp, order_history, profile, user, view_cart
+from commerce import (
+    Profile,
+    account,
+    close_invite,
+    db,
+    init,
+    matches_request,
+    mcp,
+    menus,
+    order_history,
+    price_cart,
+    profile,
+    restaurants,
+    safe,
+    user,
+    view_cart,
+)
 
 remote = mcp.streamable_http_app()
 
@@ -178,7 +194,122 @@ def save_profile(p: Profile):
             "UPDATE users SET profile=?,cart='{}',preview=NULL,conversation='{}' WHERE id=?",
             (p.model_dump_json(), user.get()),
         )
+        close_invite(c)
     return p
+
+
+@app.post("/api/group/create")
+def create_invite():
+    with db() as c:
+        row = account(c)
+        current = price_cart(
+            Profile.model_validate_json(row["profile"]), json.loads(row["cart"])
+        )
+        if not current.items:
+            raise HTTPException(409, "Start a cart before inviting friends.")
+        close_invite(c)
+        key = secrets.token_urlsafe(32)
+        limits = json.loads(row["conversation"]).get("filters", {})
+        c.execute(
+            "INSERT INTO invitations VALUES(?,?,?,?,?)",
+            (
+                digest(key),
+                user.get(),
+                current.items[0].restaurant_id,
+                time.time() + 1800,
+                json.dumps(limits),
+            ),
+        )
+        return {"invite": key}
+
+
+@app.post("/api/group/close")
+def stop_sharing():
+    with db() as c:
+        account(c)
+        close_invite(c)
+    return {"ok": True}
+
+
+class Invitation(BaseModel):
+    invite: str = Field(min_length=32, max_length=64)
+
+
+class Contribution(Invitation):
+    dish_id: str
+    quantity: int = Field(1, strict=True, ge=1, le=10)
+
+
+def group_request(body):
+    # A link grants menu access and additions only. Never expose the host's
+    # session, address, profile, preview or order identifiers to a participant.
+    with db() as c:
+        key = digest(body.invite)
+        link = c.execute("SELECT uid FROM invitations WHERE hash=?", (key,)).fetchone()
+        if not link:
+            raise HTTPException(404, "This invitation has ended.")
+        uid = link["uid"]
+        # Lock both accounts in a stable order, then recheck the invitation.
+        rows = {
+            i: c.execute("SELECT * FROM users WHERE id=?", (i,)).fetchone()
+            for i in sorted({uid, user.get()})
+        }
+        invitation = c.execute(
+            "SELECT * FROM invitations WHERE hash=? AND uid=? AND expires>?",
+            (key, uid, time.time()),
+        ).fetchone()
+        if not invitation:
+            raise HTTPException(404, "This invitation has ended.")
+        owner = rows[uid]
+        host = Profile.model_validate_json(owner["profile"])
+        guest = Profile.model_validate_json(rows[user.get()]["profile"])
+        rid = invitation["restaurant"]
+        venue = restaurants[rid]
+        items = json.loads(owner["cart"])
+        original = price_cart(host, items)
+        if not original.items or original.items[0].restaurant_id != rid:
+            raise HTTPException(409, "The host changed restaurants.")
+        limits = [
+            json.loads(invitation["limits"]),
+            json.loads(owner["conversation"]).get("filters", {}),
+        ]
+        cap = min(host.budget, *(f.get("limit", host.budget) for f in limits))
+        menu = {
+            d["id"]: d
+            for d in menus[rid]
+            if safe(d, host.diet, host.allergens)
+            and safe(d, guest.diet, guest.allergens)
+            and all(matches_request(d, f, host) for f in limits)
+            and d["price"] + original.total <= cap
+        }
+        if isinstance(body, Contribution):
+            if body.dish_id not in menu:
+                raise HTTPException(409, "This dish no longer fits the shared order.")
+            items[body.dish_id] = items.get(body.dish_id, 0) + body.quantity
+            if items[body.dish_id] > 100 or price_cart(host, items).total > cap:
+                raise HTTPException(409, "That quantity exceeds the shared cart limit.")
+            # Guests cannot approve a purchase. Invalidate any pending host consent.
+            filters = limits[-1]
+            c.execute(
+                "UPDATE users SET cart=?,preview=NULL,conversation=? WHERE id=?",
+                (json.dumps(items), json.dumps({"filters": filters}), uid),
+            )
+            return {"added": body.quantity, "name": menu[body.dish_id]["name"]}
+        return {
+            "restaurant": venue["name"],
+            "city": venue["city"],
+            "dishes": list(menu.values()),
+        }
+
+
+@app.post("/api/group/menu")
+def shared_menu(body: Invitation):
+    return group_request(body)
+
+
+@app.post("/api/group/add")
+def contribute(body: Contribution):
+    return group_request(body)
 
 
 @app.get("/api/cart")

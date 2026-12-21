@@ -12,3 +12,8 @@ dialog{border:0;border-radius:22px;width:min(440px,94vw);padding:0 26px 26px;col
 @media(max-height:760px){main{padding-block:16px}.bar{height:64px}main{height:calc(100dvh - 65px)}.mascot{height:78px}#ideas svg{height:74px}#welcome p{margin-bottom:17px}#welcome{padding:0}}
 @media(max-width:880px){aside{display:none}aside.open{display:flex;position:fixed;inset:4%;width:92%;max-width:none;min-width:0;box-shadow:0 0 0 100vmax #17282066}#mobileCart,#closeCart{display:flex!important}#closeCart{font-size:25px}.bar{gap:13px;padding:0 4%;height:65px}main{height:calc(100dvh - 66px);padding-block:16px}.bar strong{font-size:19px}.bar strong svg{width:35px}#locationBtn{border:0;padding:0;font-size:12px}#profileBtn,#historyBtn{font-size:0;gap:0;border:none;padding:0}#mobileCart{gap:2px}#mobileCount{padding:2px 5px}}
 @media(max-width:560px){.bar{gap:10px}.bar strong svg,#locationBtn i{display:none}#ideas{gap:7px}#ideas svg{width:100%;height:66px}#ideas button{font-size:12px;padding:6px 3px 12px;border-radius:14px;line-height:1.35;min-width:0}#ideas small{font-size:11px}#welcome p{font-size:14px}.mascot{height:87px}#prefs{gap:4px}#prefs button{padding:6px 8px}#composer{gap:8px;padding:7px 8px 7px 14px}#message{font-size:14px}.bottom>small{font-size:11px}.toolbar{font-size:12px}}
+#mealPicks,.share{color:var(--green);font-size:14px;border:1px solid #c9ded1;padding:9px 16px;border-radius:18px}
+#mealPicks{margin-top:18px;background:#fff}
+dialog .share{margin-top:8px}
+#cart>button{flex-shrink:0}
+@media(max-height:760px){#mealPicks{margin-top:10px;padding:6px 14px}#feed{padding-block:8px}}

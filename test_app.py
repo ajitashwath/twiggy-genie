@@ -4,7 +4,9 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 from fastapi.testclient import TestClient
 
+from agent import meal_window
 from check_alternatives import check, missing
+from check_submission import account_flow, chat_flow, group_flow
 from commerce import db, dishes, init, restaurants, stages
 from main import app
 
@@ -212,6 +214,41 @@ def test_chat_large_order(client):
 @pytest.mark.parametrize("case_id", missing)
 def test_missing_dish_followup(client, case_id):
     check(client, case_id)
+
+
+def test_join_with_separate_session(client):
+    # The module-scoped client owns the MCP lifespan. The second client uses the same app.
+    group_flow(client, TestClient(app))
+
+
+def test_profile_roundtrip(client):
+    account_flow(client)
+
+
+def test_hinglish_choices(client):
+    chat_flow(client)
+
+
+def test_meal_periods():
+    assert [meal_window(hour)[0] for hour in [8, 13, 17, 20, 1]] == [
+        "breakfast",
+        "lunch",
+        "evening snack",
+        "dinner",
+        "late-night bite",
+    ]
+
+
+def test_limit_on_cart_edit(client):
+    chat(client, "Dosa under 350")
+    item = client.get("/api/cart").json()["items"][0]
+    assert (
+        tool(
+            client, "add_to_cart", dish_id=item["id"], quantity=4, mode="set"
+        ).status_code
+        == 400
+    )
+    assert client.get("/api/cart").json()["items"] == [item]
 
 
 def test_quote_decline_and_change(client):
