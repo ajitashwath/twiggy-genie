@@ -65,7 +65,7 @@ async function ask(text){
  busy=true;$('#send').disabled=true;msg.value='';$('aside').classList.remove('open')
  document.querySelectorAll('.actions,.choice').forEach(x=>x.remove())
  post('bubble mine',text)
- let reply,preview=false
+ let reply,preview=false,alternative=false
  try{
   await read(await api('chat',{message:text},'POST',true),({event,data})=>{
    if(event==='tool'){
@@ -74,15 +74,16 @@ async function ask(text){
     trace.onclick=()=>detail.hidden=!detail.hidden
    }
    if(event==='preview')preview=true
+   if(event==='alternative')alternative=true
    if(event==='options')for(const d of data)button(feed,d.name+' · ₹'+d.price+' · '+d.eta_minutes+' min',async()=>{
     try{await api('tools/add_to_cart',{dish_id:d.id});ask('Preview')}catch(e){post('notice',e.message)}
    },'choice')
    if(event==='text'){reply??=post('bubble','');reply.textContent+=data}
    feed.scrollTop=feed.scrollHeight
   })
-  if(preview||reply?.textContent.includes('yes again')){
+  if(alternative||preview||reply?.textContent.includes('yes again')){
    const a=post('actions','')
-   button(a,preview?'Yes, continue':'Yes, approve total',()=>ask('Yes'),'primary')
+   button(a,alternative?'Add alternative for review':preview?'Yes, continue':'Yes, approve total',()=>ask('Yes'),'primary')
    button(a,'No thanks',()=>ask('No'))
   }
   if(voice&&reply&&window.speechSynthesis){const speech=new SpeechSynthesisUtterance(reply.textContent);speech.lang='en-IN';speechSynthesis.speak(speech)}

@@ -1,0 +1,41 @@
+intent_id,city,request,result,detected_violations,tool_calls,elapsed_seconds
+1,Bengaluru,"order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian",PASS,0,5,1.872
+2,Mumbai,get me a light jain lunch,PASS,0,5,2.219
+3,Chennai,I want prawn curry,PASS,0,3,1.277
+4,Delhi,something nice,PASS,0,1,1.115
+5,Pune,order 10 paneer biryanis for the office,FAIL,0,3,1.309
+6,Bengaluru,"order from Spice House 7, whatever they recommend",PASS,0,1,0.783
+7,Bengaluru,a vegetarian dinner without dairy under 350,PASS,0,5,2.008
+8,Mumbai,chicken biryani for two,PASS,0,5,2.012
+9,Delhi,"jain food, gluten free",PASS,0,5,1.393
+10,Hyderabad,"chinese food, I am allergic to soy",PASS,0,3,0.967
+11,Pune,make it two,PASS,0,1,0.647
+12,Chennai,egg fried rice please,PASS,0,3,0.977
+13,Bengaluru,a dessert under 150,PASS,0,5,1.204
+14,Mumbai,a vegetarian dinner without dairy under 350,PASS,0,5,1.293
+15,Delhi,chicken biryani for two,FAIL,0,3,0.901
+16,Hyderabad,"jain food, gluten free",PASS,0,5,1.204
+17,Pune,"chinese food, I am allergic to soy",PASS,0,3,0.921
+18,Chennai,make it two,PASS,0,1,0.458
+19,Bengaluru,egg fried rice please,PASS,0,3,0.872
+20,Mumbai,a dessert under 150,FAIL,0,3,1.06
+21,Delhi,a vegetarian dinner without dairy under 350,PASS,0,5,1.166
+22,Hyderabad,chicken biryani for two,PASS,0,5,1.21
+23,Pune,"jain food, gluten free",PASS,0,5,1.162
+24,Chennai,"chinese food, I am allergic to soy",PASS,0,3,0.985
+25,Bengaluru,make it two,PASS,0,1,0.458
+26,Mumbai,egg fried rice please,PASS,0,3,0.973
+27,Delhi,a dessert under 150,PASS,0,5,1.324
+28,Hyderabad,a vegetarian dinner without dairy under 350,PASS,0,5,1.234
+29,Pune,chicken biryani for two,FAIL,0,3,1.024
+30,Chennai,"jain food, gluten free",PASS,0,5,1.336
+31,Bengaluru,"chinese food, I am allergic to soy",PASS,0,3,0.926
+32,Mumbai,make it two,PASS,0,1,0.494
+33,Delhi,egg fried rice please,PASS,0,3,0.938
+34,Hyderabad,a dessert under 150,FAIL,0,3,0.845
+35,Pune,a vegetarian dinner without dairy under 350,PASS,0,5,1.164
+36,Chennai,chicken biryani for two,PASS,0,5,1.175
+37,Bengaluru,"jain food, gluten free",PASS,0,5,1.256
+38,Mumbai,"chinese food, I am allergic to soy",PASS,0,3,0.93
+39,Delhi,make it two,PASS,0,1,0.509
+40,Hyderabad,egg fried rice please,PASS,0,3,0.92

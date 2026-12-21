@@ -372,10 +372,14 @@ def add_to_cart(
     mode: Literal["add", "set", "swap"] = "add",
     replace_id: str | None = None,
     restaurant_id: str | None = None,
+    require_empty: bool = False,
+    max_total: int | None = None,
 ) -> Cart:
-    """Increment quantity. Use set with zero to remove. swap replaces replace_id atomically. Changes invalidate confirmations."""
+    """Increment quantity. Use set with zero to remove. swap replaces replace_id atomically. Optional require_empty and max_total guard quoted additions. Changes invalidate confirmations."""
     with db() as c:
         items = json.loads(account(c)["cart"])
+        if require_empty and items:
+            raise ValueError("Cart changed. Review it before adding this suggestion.")
         if (
             restaurant_id
             and dishes.get(dish_id, {}).get("restaurant_id") != restaurant_id
@@ -392,6 +396,8 @@ def add_to_cart(
         else:
             raise ValueError("Use set with quantity 0 to remove an existing item")
         result = cart(c, items)
+        if max_total is not None and result.total > max_total:
+            raise ValueError("This would exceed the quoted total. Please review again.")
         c.execute(
             "UPDATE users SET cart=?,preview=NULL,conversation='{}' WHERE id=?",
             (json.dumps(items), user.get()),

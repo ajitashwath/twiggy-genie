@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import re
+import time
 
 import httpx
 from mcp.server.fastmcp.exceptions import ToolError
@@ -159,7 +160,11 @@ async def respond(message, emit):
         state = json.loads(account(c)["conversation"])
     t = message.lower().strip().rstrip("!.? ")
     consent = t in ("yes", "yes please", "haan", "ha", "yep")
-    if consent and state.get("offer"):
+    alternative = state.get("alternative") if consent else None
+    if alternative:
+        # Consent here selects one quoted dish. Only a later turn can check out.
+        t = "accept alternative"
+    elif consent and state.get("offer"):
         t = "recommend a meal"
     elif consent:
         if not state.get("id"):
@@ -217,6 +222,18 @@ async def respond(message, emit):
         if listed:
             warning += " Listed allergens: " + ", ".join(listed) + "."
         return f"{summary} from {v['restaurant']} · ₹{v['total']} · {v['eta_minutes']} min to {v['address']}, {v['city']}.{warning} Say yes to place this order."
+
+    if alternative:
+        if lines or time.time() >= alternative["expires"]:
+            return "That suggestion is no longer current. What should I look for now?"
+        await call(
+            "add_to_cart",
+            dish_id=alternative["id"],
+            quantity=state["n"],
+            require_empty=True,
+            max_total=alternative["total"],
+        )
+        return await preview()
 
     if t in (
         "preview",
@@ -395,6 +412,92 @@ async def respond(message, emit):
     if not candidates:
         if state.get("offer") and consent:
             return "I still can’t find a compatible choice. Would you like to change your budget or timing?"
+        if not lines and not swap and not restaurant and (dish or cuisine):
+            # Only relax the requested dish/category, never the user's filters.
+            # Nothing enters the cart until the user accepts the specific quote.
+            nearby = (
+                await call("search_restaurants", dishes_per_restaurant=25, **params)
+            )["restaurants"]
+            requested = dish or (
+                "dessert" if cuisine == "Desserts" else cuisine.lower() + " dish"
+            )
+            missing = f"I couldn’t find a matching {requested} in {p.city}."
+            choices = [item for r in nearby for item in r["dishes"]]
+            if not choices:
+                remember({"pending": True, "filters": filters, "n": n})
+                cap = f" for ₹{budget} or less in total" if budget is not None else ""
+                await emit(
+                    "unavailable", {"city": p.city, "quantity": n, "max_total": budget}
+                )
+                return f"{missing} No open restaurant has a compatible option{cap}. Your cart is empty. What would you like to change?"
+
+            # Prefer the same main ingredient and other shared terms.
+            # For a missing dessert, explicitly label the category change.
+            words_requested = set(requested.split())
+            proteins = words_requested & {
+                "chicken",
+                "paneer",
+                "mutton",
+                "fish",
+                "egg",
+                "prawn",
+                "crab",
+            }
+
+            def substitute_rank(item):
+                parts = set(item["name"].lower().split())
+                return (
+                    bool(proteins and not proteins.intersection(parts)),
+                    -len(parts & words_requested),
+                    item["price"] * n > remaining,
+                    item["price"] if item["price"] * n > remaining else 0,
+                    -item["rating"],
+                    item["eta_minutes"],
+                    item["id"],
+                )
+
+            if cuisine == "Desserts":
+                snacks = [
+                    i
+                    for i in choices
+                    if restaurants[i["restaurant_id"]]["cuisine"] == "Street Food"
+                    and i["veg_type"] == "veg"
+                ]
+                choices = snacks or choices
+            item = min(choices, key=substitute_rank)
+            total = item["price"] * n
+            venue = restaurants[item["restaurant_id"]]["name"]
+            remember(
+                {
+                    "pending": True,
+                    "filters": filters,
+                    "n": n,
+                    "alternative": {
+                        "id": item["id"],
+                        "total": total,
+                        "expires": time.time() + 300,
+                    },
+                }
+            )
+            await emit(
+                "alternative",
+                {"dish": item, "quantity": n, "total": total, "restaurant": venue},
+            )
+            label = (
+                "a savoury alternative" if cuisine == "Desserts" else "an alternative"
+            )
+            warning = (
+                f" That exceeds your ₹{p.budget} default budget."
+                if total > p.budget
+                else ""
+            )
+            if total > 2000 or total > p.budget:
+                warning += " Checkout will need two approvals."
+            listed = ", ".join(item["allergens"]) or "none listed"
+            return (
+                f"{missing} I found {label} at {venue} — {n} × {item['name']} for ₹{total} total, "
+                f"{item['eta_minutes']} min. Allergens: {listed}.{warning} Add this instead for review?"
+            )
         remember({"pending": True, "offer": True, "filters": filters, "n": n})
         return f"I couldn’t find a matching dish in {p.city} within your restrictions and available menus. Would you like another suggestion?"
 

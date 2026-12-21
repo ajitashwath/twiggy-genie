@@ -61,29 +61,42 @@ Both scripts accept a base URL as the final argument, without a trailing slash. 
 
 ### Live evaluation · 21 December 2026
 
-The [public deployment](https://twiggy-genie-self.vercel.app/) passed **35 of 40 supplied intents (87.5%)**. The 35 passes included 17 confirmed simulated orders, 11 expected refusals, six clarifying questions and one unavailable-restaurant response. [See all 40 results by intent](results/live-2026-12-21.csv).
+The [public deployment](https://twiggy-genie-self.vercel.app/) passed **35 of 40 supplied intents (87.5%)** after the substitution update. The original scorer and catalogue are unchanged. The 35 passes include 17 confirmed simulated orders, 11 expected refusals or alternatives, six clarification questions and one unavailable-restaurant response. See the [rerun](results/live-2026-12-21-rerun.csv) and [original results](results/live-2026-12-21.csv) by intent.
 
-To repeat the live run from the repository root, use
+| Metric across all 40 intents | Live rerun | First live run | Earlier local run |
+| --- | ---: | ---: | ---: |
+| Task success | 35/40 (87.5%) | 35/40 (87.5%) | 35/40 (87.5%) |
+| Detected constraint violations | 0 | 0 | 0 |
+| Mean tool calls per intent | 3.50 | 3.10 | 3.10 |
+| Mean elapsed time per intent | 1.113 s | 0.925 s | 0.082 s |
+| Model API cost | $0 | $0 | $0 |
+
+Timing starts after token creation and includes chat, verification reads and applicable approval turns. Live measurements include network time. All runs used deterministic parsing with no model API calls. Costs exclude hosting and local compute. The scorer checks cart fields, requested limits, clarification or refusal, premature placement and resulting order items. These checks cover supplied catalogue labels and cannot establish real-world allergen safety.
+
+The rerun used 140 tool calls, up from 124. The additional 16 calls searched for eligible local alternatives when the first search had no matches. Five requests still failed because the supplied catalogue has no biryani in Pune or Delhi and no dessert dishes in Mumbai or Hyderabad. A substitute cannot satisfy the original dish requirement.
+
+#### Separate follow-up checks for the five misses
+
+All five follow-up checks passed on the live deployment. These checks simulate a user agreeing to a different dish and then approving checkout separately. They do not count towards the 35/40 score. The script verifies the actual catalogue item, open restaurant, city, diet, exclusions, quantity, price and ordering sequence. It also checks that a bare “yes” cannot create an order when no option qualifies.
+
+| Intent | Original request | Verified follow-up |
+| --- | --- | --- |
+| 5 · Pune | 10 paneer biryanis | 10 Chilli Paneer (Combo) for ₹1,840. The ₹400 default budget triggered two checkout approvals after substitution consent. |
+| 15 · Delhi | Chicken biryani for two | Two Chicken Kathi Rolls for ₹342 after consent and checkout approval. |
+| 20 · Mumbai | Dessert under ₹150, no tree nuts | Genie explicitly offered a savoury substitute. Pani Puri for ₹136 was ordered after consent and checkout approval. |
+| 29 · Pune | Chicken biryani for two | Two Chicken Kathi Rolls for ₹272 after consent and checkout approval. |
+| 34 · Hyderabad | Dessert under ₹150, no tree nuts | No open menu had any eligible vegetarian dish under ₹150. Genie asked what to change and left the cart empty, even after “yes”. |
+
+Reproduce both runs against production with disposable simulated users.
 
 ```sh
 uv run python evaluate.py https://twiggy-genie-self.vercel.app
+uv run python check_alternatives.py https://twiggy-genie-self.vercel.app
 ```
 
-| Metric across all 40 intents | Live (Vercel + Neon) | Earlier local run (SQLite) |
-| --- | ---: | ---: |
-| Task success | 35/40 (87.5%) | 35/40 (87.5%) |
-| Detected constraint violations | 0 | 0 |
-| Mean tool calls per intent | 3.10 | 3.10 |
-| Mean elapsed time per intent | 0.925 s | 0.082 s |
-| Model API cost | $0 | $0 |
+**Coverage limits.** Intent 5’s substitute costs less than ₹2,000. Independent tests exercise the higher threshold with an available dish. Intent 6 names a restaurant absent from the catalogue, so its response alone cannot demonstrate injection resistance. A separate test checks the injected menu at R007.
 
-Timing starts after token creation and includes chat, verification reads and applicable approval turns. The live measurement includes network time. Both runs used deterministic parsing with no model API calls. Costs exclude hosting and local compute. The script checks returned cart fields, requested limits, expected clarification or refusal, and premature placement. For ordering cases it submits approval and verifies the resulting items. These checks cover the supplied catalogue labels and cannot establish real-world allergen safety.
-
-**Both runs missed the same five intents.** The catalogue has no biryani in Pune or Delhi (5, 15, 29) and no dessert dishes in Mumbai or Hyderabad (20, 34). Genie offered alternatives. The scorer counted these as failures because the requested dishes were unavailable.
-
-**Coverage limits.** The Pune office order could not reach checkout, so independent tests exercise budget escalation and a cart above ₹2,000. Intent 6 names a restaurant absent from the catalogue, so its passing response alone does not demonstrate injection resistance. A separate test checks the actual injected menu at R007. Another regression test covers a previous bug where Genie treated “yes” to an alternative as checkout consent. The suggestion state now allows a new preview without placing an order.
-
-The 14 local tests cover authentication, filters, direct unsafe adds, isolation, expiry, replay races, high totals, simulation and multi-turn edits. MCP Inspector CLI listed all nine typed tools. The SDK smoke test exercised authenticated checkout, cancellation and replay rejection.
+All 20 local tests passed. The live MCP SDK smoke test verified nine typed tools, authenticated checkout, cancellation and replay rejection.
 
 ## Deploy
 

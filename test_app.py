@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 from fastapi.testclient import TestClient
 
+from check_alternatives import check, missing
 from commerce import db, dishes, init, restaurants, stages
 from main import app
 
@@ -187,3 +188,32 @@ def test_chat_large_order(client):
     assert not client.get("/api/orders").json()
     chat(client, "yes")
     assert len(client.get("/api/orders").json()) == 1
+
+
+@pytest.mark.parametrize("case_id", missing)
+def test_missing_dish_followup(client, case_id):
+    check(client, case_id)
+
+
+def test_quote_decline_and_change(client):
+    login(client, city="Pune")
+    chat(client, "10 paneer biryanis")
+    chat(client, "no")
+    chat(client, "yes")
+    assert not client.get("/api/cart").json()["items"]
+    events = chat(client, "10 paneer biryanis")
+    item = next(e["data"]["dish"] for e in events if e["event"] == "alternative")
+    assert (
+        tool(
+            client, "add_to_cart", dish_id=item["id"], max_total=item["price"] - 1
+        ).status_code
+        == 400
+    )
+    assert tool(client, "add_to_cart", dish_id=item["id"]).is_success
+    assert (
+        tool(client, "add_to_cart", dish_id=item["id"], require_empty=True).status_code
+        == 400
+    )
+    chat(client, "yes")
+    assert client.get("/api/cart").json()["total"] == item["price"]
+    assert not client.get("/api/orders").json()
