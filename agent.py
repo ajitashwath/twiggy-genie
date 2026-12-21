@@ -175,7 +175,14 @@ async def respond(message, emit):
     remember({"filters": filters})
     if t in ("no", "stop", "nope", "nahi", "never mind"):
         return "I’ve paused checkout. Your cart is unchanged."
-    if re.search(r"\b(track|status|cancel|usual|reorder|again)\b", t):
+    cancel = bool(
+        re.fullmatch(
+            r"(?:please )?cancel(?: (?:my |the |last )?(?:last )?order)?(?: please)?", t
+        )
+    )
+    if "cancel" in t and not cancel:
+        return "I’ve left your orders unchanged. To stop the latest delivery, say “cancel my order”."
+    if cancel or re.search(r"\b(track|status|usual|reorder|order again)\b", t):
         history = (await call("order_history"))["result"]
         if not history:
             return "You don’t have any orders yet. What would you like?"

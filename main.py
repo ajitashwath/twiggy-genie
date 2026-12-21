@@ -91,6 +91,13 @@ class Auth:
 app.add_middleware(Auth)
 
 
+@app.get("/health")
+def health():
+    with db() as c:
+        c.execute("SELECT 1 FROM users LIMIT 1").fetchone()
+    return {"status": "ok"}
+
+
 @app.post("/api/eval/token")
 def guest(p: Profile):
     with db() as c:

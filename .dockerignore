@@ -1,0 +1,10 @@
+*
+!web/
+!web/**
+!twiggy_genie_v1/
+!twiggy_genie_v1/*.json
+!agent.py
+!commerce.py
+!main.py
+!pyproject.toml
+!uv.lock

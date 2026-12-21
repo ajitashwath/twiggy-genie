@@ -1,1 +1,81 @@
-# twiggy-genie
+# Twiggy Genie
+
+A simulated food-ordering assistant for Bengaluru, Chennai, Delhi, Hyderabad, Mumbai and Pune. The browser and external MCP clients share a catalogue of 120 restaurants and 3,000 dishes, authenticated carts and a two-stage checkout for high totals. No payment or real delivery occurs.
+
+## Run locally
+
+Use Python 3.12 and [uv](https://docs.astral.sh/uv/). From the repository root run
+
+```sh
+uv sync --frozen
+uv run uvicorn main:app --host 127.0.0.1 --port 8000
+```
+
+Open [Genie](http://127.0.0.1:8000/). The first visit creates a guest with a vegetarian Bengaluru profile and ₹500 default budget. Select **Guest → Log in or sign up** to create a persistent account. Preferences include address, optional coordinates, city, diet, allergens and budget. Changing preferences clears the cart. Enter coordinates to calculate travel from a particular address. Otherwise the city centre is used.
+
+Try “order something spicy under ₹300 that arrives in 30 minutes, no peanuts, I'm vegetarian”. Inspect a tool call by clicking its name. Try “make it two”, “swap the paneer for something less spicy” after adding paneer, or “my usual” after an order. Reply **yes** only after reviewing the preview. The cart and order updates use server-sent events. The microphone uses browser speech recognition and reads the response aloud where supported. Limited Hinglish includes “ek dosa”, “teekha”, “kam teekha” and “haan”.
+
+The default agent uses deterministic language rules and MCP tools without a paid API. To enable optional Gemini paraphrasing, set both `TWIGGY_MODEL` to a Gemini model ID and `GEMINI_API_KEY` on the server. This sends the request text to Gemini. Consent, tool selection and safety checks remain local. Model mode falls back to local parsing on provider errors and was not used for the reported tests.
+
+## Connect an MCP client
+
+Use Streamable HTTP at `http://127.0.0.1:8000/mcp` or replace the base URL with the HTTPS deployment. Create a fresh user with the exact evaluation contract. In PowerShell run
+
+```powershell
+$base = 'http://127.0.0.1:8000'
+$profile = '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+$token = (Invoke-RestMethod -Method Post -Uri "$base/api/eval/token" -ContentType 'application/json' -Body $profile).token
+npx --yes @modelcontextprotocol/inspector --cli "$base/mcp" --transport http --header "Authorization: Bearer $token" --method tools/list
+```
+
+The endpoint returns `{"token":"..."}`. Set the client header to `Authorization: Bearer <token>`. Tokens last 24 hours. Keep tokens out of source control. Supported diets are `veg`, `jain`, `eggetarian` and `nonveg`. Allergen keys are `peanut`, `tree_nut`, `egg`, `shellfish`, `dairy`, `soy` and `gluten`.
+
+| Tool | Example input or behavior |
+| --- | --- |
+| search_restaurants | `{"cuisine":"South Indian","veg":true,"max_price":350,"min_rating":4,"max_eta":45}`. Returns up to three compatible dishes per restaurant by default. |
+| get_menu | `{"restaurant_id":"R001"}` |
+| add_to_cart | `{"dish_id":"D0001","quantity":1}`. Use mode `set` with quantity zero to remove, or `swap` with `replace_id` to replace atomically. |
+| view_cart | `{}` |
+| preview_order | `{}` returns an itemized preview and a five-minute confirmation_id. Show it and wait for yes. |
+| place_order | `{"confirmation_id":"<from preview>"}`. If status is CONFIRM_AGAIN, show the warning, wait for another yes and use the replacement ID. Only PLACED creates an order. |
+| track_order, cancel_order | `{"order_id":"<from placement>"}`. Cancellation closes when preparation starts. |
+| order_history | `{}` returns the last ten orders. |
+
+The same tools accept JSON at `POST /api/tools/{name}`. See [interactive FastAPI docs](http://127.0.0.1:8000/docs) and [architecture and security notes](ARCHITECTURE.md). Chat streams newline-delimited JSON at `POST /api/chat` with `{"message":"..."}`. Order and cart changes stream at `GET /api/events`.
+
+## Verification and results
+
+Run these commands in a second terminal with the local server running. Use a disposable database for evaluations. They create simulated users and orders.
+
+```sh
+uv run python -m pytest -q
+uv run python smoke.py
+uv run python evaluate.py
+```
+
+Both scripts accept a base URL as the final argument, without a trailing slash. The smoke test uses the official MCP Python client over the network. The eval script exercises Genie over HTTP, including the shared tool registry, with a fresh bearer per intent and four concurrent workers.
+
+| Local run, all 40 supplied intents | Result |
+| --- | ---: |
+| Task success | 35/40 (87.5%) |
+| Detected constraint violations | 0 |
+| Mean tool calls per intent | 3.10 |
+| Mean elapsed time per intent | 0.082 s |
+| Model API cost | $0 |
+
+Timing starts after token creation and includes chat, verification reads and applicable approval turns. It excludes human think time. Cost excludes hosting and local compute. The script checks returned cart fields, requested limits, expected clarification or refusal, and premature placement. For ordering cases it submits approval and verifies the resulting items. These are automated checks against supplied labels, not a guarantee of real-world allergen safety.
+
+**Failures** were intents 5, 15 and 29 (no biryani in Pune or Delhi) and 20 and 34 (no dessert dishes in Mumbai or Hyderabad). Genie offers another suggestion instead of silently changing the dish or delivery city. A follow-up check found that “yes” to an alternative was treated as a checkout response. A separate pending suggestion state now allows a new preview without placing an order. A regression test covers this distinction. Since the Pune office order cannot reach checkout, independent tests exercise both budget escalation and a real cart above ₹2,000.
+
+The 14 local tests cover authentication, filters, direct unsafe adds, isolation, expiry, replay races, high totals, simulation and multi-turn edits. MCP Inspector CLI listed all nine typed tools. The SDK smoke test exercised authenticated checkout, cancellation and replay rejection.
+
+## Deploy
+
+Build from the supplied Dockerfile. Attach a persistent volume at `/data` and route HTTPS to the container's `PORT` (default 8000). The container writes SQLite to `/data/twiggy.db`. Outside Docker set `TWIGGY_DB` to override the default file `./twiggy.db`.
+
+```sh
+docker build -t twiggy-genie .
+docker run --rm -p 8000:8000 -v twiggy-data:/data twiggy-genie
+```
+
+For Railway, deploy this repository's main branch as one service with one replica and a volume at `/data`. The included railway.toml configures Docker and the `/health` readiness probe. Generate a public domain and run `uv run python smoke.py https://YOUR-DOMAIN` before sharing it. The service needs no external credentials in default mode.

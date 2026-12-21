@@ -27,44 +27,44 @@ async def smoke(base):
             .json()["token"]
         )
         client.headers["Authorization"] = "Bearer " + token
-        async with streamable_http_client(base + "/mcp", http_client=client) as (
-            read,
-            write,
-            _,
+        async with (
+            streamable_http_client(base + "/mcp", http_client=client) as (
+                read,
+                write,
+                _,
+            ),
+            ClientSession(read, write) as session,
         ):
-            async with ClientSession(read, write) as session:
-                await session.initialize()
-                tools = (await session.list_tools()).tools
-                assert len(tools) >= 8 and all(
-                    t.inputSchema and t.outputSchema for t in tools
-                )
+            await session.initialize()
+            tools = (await session.list_tools()).tools
+            assert len(tools) >= 8 and all(
+                t.inputSchema and t.outputSchema for t in tools
+            )
 
-                async def call(name, **args):
-                    response = await session.call_tool(name, args)
-                    assert not response.isError, response.content
-                    return response.structuredContent
+            async def call(name, **args):
+                response = await session.call_tool(name, args)
+                assert not response.isError, response.content
+                return response.structuredContent
 
-                assert (await session.call_tool("place_order", {})).isError
-                result = await call("search_restaurants", query="dosa", max_price=350)
-                assert result["restaurants"]
-                menu = await call("get_menu", restaurant_id="R001")
-                assert "description" not in menu
-                await call("add_to_cart", dish_id="D0001")
-                assert (await call("view_cart"))["total"] == 343
-                confirm = (await call("preview_order"))["confirmation_id"]
-                oid = (await call("place_order", confirmation_id=confirm))["order_id"]
-                assert (await call("track_order", order_id=oid))["status"] == "PLACED"
-                assert (await call("cancel_order", order_id=oid))[
-                    "status"
-                ] == "CANCELLED"
-                assert (
-                    await session.call_tool("place_order", {"confirmation_id": confirm})
-                ).isError
-                print(
-                    "PASS:",
-                    len(tools),
-                    "typed tools, authenticated ordering and cancellation",
-                )
+            assert (await session.call_tool("place_order", {})).isError
+            result = await call("search_restaurants", query="dosa", max_price=350)
+            assert result["restaurants"]
+            menu = await call("get_menu", restaurant_id="R001")
+            assert "description" not in menu
+            await call("add_to_cart", dish_id="D0001")
+            assert (await call("view_cart"))["total"] == 343
+            confirm = (await call("preview_order"))["confirmation_id"]
+            oid = (await call("place_order", confirmation_id=confirm))["order_id"]
+            assert (await call("track_order", order_id=oid))["status"] == "PLACED"
+            assert (await call("cancel_order", order_id=oid))["status"] == "CANCELLED"
+            assert (
+                await session.call_tool("place_order", {"confirmation_id": confirm})
+            ).isError
+            print(
+                "PASS:",
+                len(tools),
+                "typed tools, authenticated ordering and cancellation",
+            )
 
 
 if __name__ == "__main__":
