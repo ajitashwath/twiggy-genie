@@ -33,6 +33,7 @@ from commerce import (
     user,
     view_cart,
 )
+from gemini import configured
 
 remote = mcp.streamable_http_app()
 
@@ -354,6 +355,12 @@ async def events():
 
 class Message(BaseModel):
     message: str = Field(min_length=1, max_length=1500)
+    local_only: bool = False
+
+
+@app.get("/api/chat/config")
+def chat_config():
+    return {"gemini_configured": configured()}
 
 
 locks = [asyncio.Lock() for _ in range(128)]
@@ -363,7 +370,7 @@ locks = [asyncio.Lock() for _ in range(128)]
 async def chat(body: Message):
     async def generate():
         async with locks[user.get() % len(locks)]:
-            async for event in stream(body.message):
+            async for event in stream(body.message, local_only=body.local_only):
                 yield event
 
     return StreamingResponse(

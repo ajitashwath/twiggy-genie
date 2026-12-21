@@ -4,7 +4,7 @@ WORKDIR /app
 ENV PYTHONUNBUFFERED=1 TWIGGY_DB=/data/twiggy.db PORT=8000
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project && mkdir -p /data
-COPY agent.py commerce.py main.py ./
+COPY agent.py gemini.py commerce.py main.py ./
 COPY twiggy_genie_v1/*.json ./twiggy_genie_v1/
 COPY web ./web
 EXPOSE 8000

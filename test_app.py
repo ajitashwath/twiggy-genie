@@ -1,9 +1,11 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+import gemini
 from agent import meal_window
 from check_alternatives import check, missing
 from check_submission import account_flow, chat_flow, group_flow
@@ -22,6 +24,7 @@ def server(tmp_path_factory):
 @pytest.fixture
 def client(server, tmp_path, monkeypatch):
     monkeypatch.setenv("TWIGGY_DB", str(tmp_path / "test.db"))
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("TWIGGY_MODEL", raising=False)
     init()
     login(server)
@@ -273,3 +276,105 @@ def test_quote_decline_and_change(client):
     chat(client, "yes")
     assert client.get("/api/cart").json()["total"] == item["price"]
     assert not client.get("/api/orders").json()
+
+
+@pytest.fixture
+def provider(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "fake-test-key")
+    monkeypatch.setenv("TWIGGY_MODEL", gemini.MODEL)
+    monkeypatch.setattr(gemini, "_retry_after", 0)
+    calls = []
+
+    def setup(reply):
+        async def fake(self, url, **kwargs):
+            assert url == gemini.ENDPOINT
+            calls.append(kwargs["json"])
+            if reply == "timeout":
+                raise httpx.ReadTimeout("simulated")
+            status = reply if isinstance(reply, int) else 200
+            return httpx.Response(
+                status,
+                request=httpx.Request("POST", url),
+                json={
+                    "candidates": [
+                        {
+                            "finishReason": "STOP",
+                            "content": {"parts": [{"text": json.dumps(reply)}]},
+                        }
+                    ]
+                },
+            )
+
+        monkeypatch.setattr(httpx.AsyncClient, "post", fake)
+        return calls
+
+    return setup
+
+
+def route(events):
+    return next(e["data"] for e in events if e["event"] == "interpreter")
+
+
+def test_gemini_translation(client, provider):
+    login(client, diet="veg", budget=800, allergens=["peanut"])
+    calls = provider(
+        {"action": "meal", "dish": "dosa", "quantity": 2, "max_total": 800}
+    )
+    message = "A pair of those crispy lentil crepes, please"
+    events = chat(client, message)
+    assert route(events)["source"] == "gemini"
+    assert calls[0]["contents"] == [{"role": "user", "parts": [{"text": message}]}]
+    assert "fake-test-key" not in json.dumps(calls)
+    item = client.get("/api/cart").json()["items"][0]
+    assert "dosa" in item["name"].lower() and item["quantity"] == 2
+    assert not client.get("/api/orders").json()
+    chat(client, "yes")
+    assert len(calls) == 1 and len(client.get("/api/orders").json()) == 1
+
+
+@pytest.mark.parametrize(
+    "reply,reason",
+    [
+        (429, "http_429"),
+        (503, "http_503"),
+        ("timeout", "timeout_or_network"),
+        ({"action": "place_order"}, "invalid_output"),
+        ({"action": "meal", "confirmation_id": "fake"}, "invalid_output"),
+        ({"action": "meal", "quantity": -1}, "invalid_output"),
+    ],
+)
+def test_provider_fallback(client, provider, reply, reason):
+    calls = provider(reply)
+    assert route(chat(client, "Dosa under 350"))["reason"] == reason
+    assert client.get("/api/cart").json()["items"]
+    assert not client.get("/api/orders").json()
+    if reply == 429:
+        assert route(chat(client, "make it two"))["reason"] == "cooldown"
+        assert len(calls) == 1
+
+
+def test_gemini_limits(client, provider):
+    login(client, diet="veg", allergens=["peanut"])
+    provider({"action": "meal", "dish": "chicken", "max_total": 5000})
+    assert route(chat(client, "crispy food under 50"))["source"] == "gemini"
+    assert not client.get("/api/cart").json()["items"]
+    f = gemini.narrow(
+        {"limit": 50, "max_eta": 20, "diet": "jain", "exclude_allergens": ["peanut"]},
+        gemini.Intent(
+            action="meal", diet="eggetarian", avoid=["egg"], max_eta=120, max_total=5000
+        ),
+    )
+    assert f == {
+        "limit": 50,
+        "max_eta": 20,
+        "diet": "jain",
+        "exclude_allergens": ["egg", "peanut"],
+    }
+
+
+def test_private_requests(client, provider):
+    calls = provider({"action": "meal"})
+    assert route(chat(client, "Dosa for demo@example.org"))["reason"] == "privacy"
+    r = client.post("/api/chat", json={"message": "dosa", "local_only": True})
+    assert route([json.loads(x) for x in r.text.splitlines()])["reason"] == "local_only"
+    assert not calls

@@ -2,7 +2,7 @@
 
 **[Open Genie](https://twiggy-genie-self.vercel.app/)** · [API docs](https://twiggy-genie-self.vercel.app/docs) · [Health](https://twiggy-genie-self.vercel.app/health)
 
-**[Judging walkthrough](WALKTHROUGH.md)** · [Architecture](ARCHITECTURE.md) · [Live chat results](results/live-submission.csv) · [MCP simulation](results/mcp-submission.csv)
+**[Judging walkthrough](WALKTHROUGH.md)** · [Architecture](ARCHITECTURE.md) · [Live chat results](results/live-gemini.csv) · [MCP simulation](results/mcp-gemini.csv)
 
 The public demo runs on Vercel Hobby with Neon Free PostgreSQL. Use synthetic details only. The first request after inactivity may take longer while compute wakes up.
 
@@ -21,7 +21,15 @@ Open [Genie](http://127.0.0.1:8000/). The first visit creates a guest with a veg
 
 Try “order something spicy under ₹300 that arrives in 30 minutes, no peanuts, I'm vegetarian”. Inspect a tool call by clicking its name. Try “make it two”, “swap the paneer for something less spicy” after adding paneer, or “my usual” after an order. Reply **yes** only after reviewing the preview. The cart and order updates use server-sent events. The microphone uses browser speech recognition and reads the response aloud where supported. Limited Hinglish includes “ek dosa”, “teekha”, “kam teekha” and “haan”.
 
-The default agent uses deterministic language rules and MCP tools without a paid API. To enable optional Gemini paraphrasing, set both `TWIGGY_MODEL` to a Gemini model ID and `GEMINI_API_KEY` on the server. This sends the request text to Gemini. Consent, tool selection and safety checks remain local. Model mode falls back to local parsing on provider errors and was not used for the reported tests.
+### Optional Gemini interpretation
+
+Use a [Google AI Studio key](https://aistudio.google.com/api-keys) from a project on the [free tier](https://ai.google.dev/gemini-api/docs/pricing#gemini-3.1-flash-lite). The application cannot determine billing status. Keep billing disabled if you want free usage only. Google may use free-tier inputs and outputs to improve its products. Use synthetic requests.
+
+1. Store `GEMINI_API_KEY` as a server secret. For Vercel, select Production and redeploy. Locally or in Docker, also set `TWIGGY_MODEL=gemini-3.1-flash-lite`. Set `TWIGGY_MODEL=off` to disable it anywhere.
+2. With Gemini configured, the chat sharing checkbox defaults to on. Uncheck it for local rules or pass `local_only: true` in a chat request. Only the current message is sent as user content. Avoid personal information, as automatic screening is incomplete.
+3. Try “a pair of crispy lentil crepes, please”. Inspect the trace for **Gemini · request interpreted**. A configured key alone does not verify provider access. The stream reports an `interpreter` event with the source and a fallback reason when applicable.
+
+[Gemini](gemini.py) extracts typed food preferences. The planner retains explicit limits, applies profile rules and validates choices against the local catalogue. Checkout and order management stay in code. Missing credentials, timeouts, quota limits and malformed output trigger deterministic parsing. Run `uv run pytest -q` to test simulated provider responses without using quota.
 
 ## Try the live features
 
@@ -92,6 +100,17 @@ uv run python evaluate_mcp.py https://twiggy-genie-self.vercel.app
 ```
 
 An optional second argument specifies a CSV report path. The script exits with a nonzero status if any scenario fails.
+
+### Gemini integration build · live fallback results
+
+The production deployment had no configured Gemini key during this rerun. **Zero requests reached Gemini.** The [40 chat intents](results/live-gemini.csv) passed 35/40 with zero detected violations, 3.50 tool calls and 0.976 seconds per intent on average. Model API cost was $0. The interpreter reported `not_configured` for 39 intents and one followed a direct rule. Cases 5, 15, 20, 29 and 34 still had no matching dishes in their cities. These results measure fallback behavior only.
+
+The [15 simulated MCP scenarios](results/mcp-gemini.csv) passed 15/15 across 185 calls, including the injection checks. The SDK smoke test passed. All 35 local tests passed, including nine new tests using simulated model responses and failures. To repeat the live checks and inspect the interpreter column, run
+
+```sh
+uv run python evaluate.py https://twiggy-genie-self.vercel.app results/chat-rerun.csv
+uv run python evaluate_mcp.py https://twiggy-genie-self.vercel.app results/mcp-rerun.csv
+```
 
 ### Live evaluation · 21 December 2026
 

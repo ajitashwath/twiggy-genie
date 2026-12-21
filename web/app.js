@@ -68,7 +68,8 @@ async function ask(text){
  post('bubble mine',text)
  let reply,preview=false,alternative=false
  try{
-  await read(await api('chat',{message:text},'POST',true),({event,data})=>{
+  await read(await api('chat',{message:text,local_only:!$('#gemini').checked},'POST',true),({event,data})=>{
+   if(event==='interpreter'&&$('#gemini').checked)post('trace',data.source==='gemini'?'Gemini · request interpreted':'Local rules · '+data.reason.replaceAll('_',' '))
    if(event==='tool'){
     const trace=post('trace','↳  '+data.name.replaceAll('_',' '))
     const detail=node(trace,'',JSON.stringify(data.args,null,2),'small');detail.hidden=true
@@ -211,6 +212,10 @@ async function listen(){
 async function init(){
  if(!token)token=localStorage.token=(await api('eval/token',{city:'Bengaluru',diet:'veg',budget:500,allergens:[]})).token
  p=await api('profile')
+ const mode=await api('chat/config')
+ $('#aiMode').hidden=!mode.gemini_configured
+ $('#gemini').checked=mode.gemini_configured&&localStorage.gemini!=='off'
+ $('#gemini').onchange=()=>{localStorage.gemini=$('#gemini').checked?'on':'off'}
  $('#city').textContent=p.city
  $('#accountName').textContent=localStorage.email?'Profile':'Guest'
  for(const [k,label] of [['leaf',{veg:'Vegetarian',jain:'Jain',eggetarian:'Eggetarian',nonveg:'Non-veg'}[p.diet]],['','₹'+p.budget+' budget'],...(p.allergens.length?[['shield','Avoid '+p.allergens.join(', ')]]:[]),['edit','Preferences']]){

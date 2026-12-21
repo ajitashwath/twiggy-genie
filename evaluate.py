@@ -1,9 +1,11 @@
-"""Run all supplied intents against a live local app with fresh profiles."""
+"""Run all supplied intents against a local or deployed app with fresh profiles."""
 
+import csv
 import json
 import statistics
 import sys
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -97,6 +99,14 @@ def evaluate(case):
             sum(i["event"] == "tool" for i in events),
             time.perf_counter() - start,
             reply[:65],
+            next(
+                (
+                    e["data"].get("reason", e["data"]["source"])
+                    for e in events
+                    if e["event"] == "interpreter"
+                ),
+                "direct",
+            ),
         )
 
 
@@ -104,8 +114,27 @@ if __name__ == "__main__":
     cases = json.loads(Path("twiggy_genie_v1/intents.json").read_text(encoding="utf8"))
     with ThreadPoolExecutor(4) as pool:
         rows = list(pool.map(evaluate, cases))
-    for i, ok, v, n, t, r in rows:
-        print(i, "PASS" if ok else "FAIL", v, n, round(t, 3), r)
+    for i, ok, v, n, t, r, source in rows:
+        print(i, "PASS" if ok else "FAIL", v, n, round(t, 3), source, r)
+    if len(sys.argv) > 2:
+        with open(sys.argv[2], "w", encoding="utf8", newline="") as report:
+            writer = csv.writer(report, lineterminator="\n")
+            writer.writerow(
+                [
+                    "intent",
+                    "result",
+                    "violations",
+                    "tool_calls",
+                    "seconds",
+                    "interpreter",
+                ]
+            )
+            for i, ok, v, n, t, _, route in rows:
+                writer.writerow(
+                    [i, "PASS" if ok else "FAIL", ", ".join(v), n, round(t, 3), route]
+                )
+    sources = Counter(row[-1] for row in rows)
+    print("Interpretation routes", dict(sources))
     print(
         "Passed",
         sum(r[1] for r in rows),
@@ -117,5 +146,7 @@ if __name__ == "__main__":
         statistics.mean(r[3] for r in rows),
         "mean seconds",
         round(statistics.mean(r[4] for r in rows), 3),
-        "LLM cost $0 in local mode (model mode unmetered)",
+        "Model API cost $0 assuming a free-tier project (billing not queried)"
+        if sources["gemini"]
+        else "No Gemini responses used (provider billing not queried)",
     )

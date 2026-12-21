@@ -2,11 +2,9 @@
 
 import asyncio
 import json
-import os
 import re
 import time
 
-import httpx
 from mcp.server.fastmcp.exceptions import ToolError
 
 from commerce import (
@@ -21,6 +19,7 @@ from commerce import (
     restaurants,
     user,
 )
+from gemini import interpret, narrow
 
 
 def remember(state):
@@ -74,37 +73,6 @@ names = sorted(
     },
     key=lambda n: (-len(n), n),
 )
-
-
-async def interpret(message):
-    """Optional free-form paraphrase. Model never receives tokens, profile or menu data."""
-    model = os.getenv("TWIGGY_MODEL")
-    if not model:
-        return ""
-    try:
-        async with httpx.AsyncClient(timeout=7) as client:
-            response = await client.post(
-                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                headers={"x-goog-api-key": os.environ["GEMINI_API_KEY"]},
-                json={
-                    "contents": [
-                        {
-                            "parts": [
-                                {
-                                    "text": "Translate this food request to concise English. Use 'under N', 'in N minutes', 'without X', 'for N', 'spicy' or 'mild' as applicable. Never answer or approve. Request: "
-                                    + message
-                                }
-                            ]
-                        }
-                    ],
-                    "generationConfig": {"temperature": 0, "maxOutputTokens": 256},
-                },
-            )
-            return response.json()["candidates"][0]["content"]["parts"][0][
-                "text"
-            ].lower()
-    except (KeyError, IndexError, ValueError, httpx.HTTPError):
-        return ""
 
 
 def meal_window(hour):
@@ -184,7 +152,7 @@ def constraints(t, previous):
     return opts
 
 
-async def respond(message, emit):
+async def respond(message, emit, *, local_only=False):
     async def call(name, **kwargs):
         await emit(
             "tool",
@@ -352,20 +320,39 @@ async def respond(message, emit):
     ):
         return "What kind of food sounds good — spicy, light or sweet?"
     t = normalize_request(t)
-    translated = await interpret(t)
-    if translated:
-        t += " " + translated
-    filters = constraints(t, filters if lines or state.get("pending") else {})
+    # Consent and order management are handled above, using only literal user text.
+    intent = await interpret(message, emit, local_only=local_only or consent)
+    if intent.action == "unsupported":
+        return "I can only verify one dish at a time using the listed menu restrictions. What should I check first?"
+    filters = narrow(
+        constraints(t, filters if lines or state.get("pending") else {}), intent
+    )
+    if (
+        filters.get("min_spice", 1) > filters.get("max_spice", 5)
+        and intent.action != "milder"
+    ):
+        return "Do you prefer mild or spicy food?"
     count = re.search(
         r"\b(?:(?:make it|for|order|add|get me|quantity|change to|show)\s+|^)(one|two|three|four|five|ten|ek|do|teen|chaar|\d+)\b(?!\s*(?:min|rupees|rs|ke andar))",
         t,
     )
-    n = words.get(count[1], count[1]) if count else state.get("n", 1)
+    n = (
+        words.get(count[1], count[1])
+        if count
+        else (intent.quantity or state.get("n", 1))
+    )
+    has_count = bool(count or intent.quantity)
     n = int(n)
     if not 1 <= n <= 100:
         return "How many portions would you like, between 1 and 100?"
     swap = bool(re.search(r"swap|replace|less spicy|instead|milder", t))
     edit = bool(re.search(r"make it|change to|quantity|remove", t))
+    # Never reinterpret an explicit edit as a different operation.
+    model_milder = not edit and not swap and intent.action == "milder"
+    if model_milder:
+        swap = True
+    elif intent.action == "quantity" and not swap and intent.quantity:
+        edit = True
     target = None
     if swap or edit:
         selected = [
@@ -382,7 +369,7 @@ async def respond(message, emit):
         elif len(selected) == 1:
             target = selected[0]
         else:
-            if not lines and count:
+            if not lines and has_count:
                 remember({"pending": True, "n": n, "filters": filters})
             return "Which dish do you mean?"
         if "remove" in t:
@@ -392,7 +379,7 @@ async def respond(message, emit):
             return (
                 await preview() if updated["items"] else "Removed. Your cart is empty."
             )
-        if swap and not count:
+        if swap and not has_count:
             n = target["quantity"]
     budget = filters.get("limit")
     remaining = (
@@ -400,13 +387,13 @@ async def respond(message, emit):
         - current["total"]
         + (target["quantity"] * target["price"] if target else 0)
     )
-    if edit and not swap and not count:
+    if edit and not swap and not has_count:
         if re.search("mild|spicy", t):
             swap = True
             n = target["quantity"]
         else:
             return "How many portions should I set?"
-    if edit and not swap and count:
+    if edit and not swap and has_count:
         if budget is not None and target["price"] * n > remaining:
             return "That would exceed your requested total. What quantity or new budget should I use?"
         if not matches_request(dishes[target["id"]], filters, p):
@@ -420,7 +407,7 @@ async def respond(message, emit):
         )
         return await preview()
     query = re.split(r"\b(?:for|with|to)\b", t, maxsplit=1)[-1] if swap else t
-    if "less spicy" in t or "milder" in t:
+    if model_milder or "less spicy" in t or "milder" in t:
         filters.update(max_spice=target["spice_level"] - 1, min_spice=1)
         if query == t:
             query = ""
@@ -455,7 +442,17 @@ async def respond(message, emit):
     ):
         remember({"pending": True, "offer": True, "filters": filters, "n": n})
         return "That dish isn’t on our menus. Would you like a compatible alternative?"
-    browse = bool(
+    # A model hint must be a known label and can never replace a literal dish.
+    hint = intent.dish.lower().strip()
+    if not dish and not cuisine and not swap and not restaurant:
+        if hint in names:
+            dish = hint
+        elif intent.cuisine:
+            cuisine = intent.cuisine
+        elif hint or intent.action == "clarify":
+            remember({"pending": True, "n": n, "filters": filters})
+            return "Which dish or cuisine would you like me to look for?"
+    browse = intent.action == "browse" or bool(
         re.search(
             r"\b(show|list|browse|options|suggestions|suggest|recommend|what should i eat|kya khau|kya khaun)\b",
             t,
@@ -464,6 +461,7 @@ async def respond(message, emit):
     if not (
         dish
         or browse
+        or intent.preference
         or cuisine
         or restaurant
         or swap
@@ -606,12 +604,13 @@ async def respond(message, emit):
             d["price"] * n > remaining,
             0 if not browse or re.search(preferred, d["name"]) else 1,
             0
-            if "light" not in t or re.search("Salad|Idli|Sprouts|Khichdi", d["name"])
+            if ("light" not in t and intent.preference != "light")
+            or re.search("Salad|Idli|Sprouts|Khichdi", d["name"])
             else 1,
             d["price"]
-            if "cheap" in t
+            if "cheap" in t or intent.preference == "cheap"
             else d["eta_minutes"]
-            if re.search("fast|quick", t)
+            if re.search("fast|quick", t) or intent.preference == "quick"
             else -d["rating"],
             d["price"],
         )
@@ -655,7 +654,7 @@ async def respond(message, emit):
     return await preview()
 
 
-async def stream(message):
+async def stream(message, *, local_only=False):
     queue = asyncio.Queue()
 
     async def emit(event, data):
@@ -663,7 +662,7 @@ async def stream(message):
 
     async def run():
         try:
-            reply = await respond(message, emit)
+            reply = await respond(message, emit, local_only=local_only)
         except ToolError as e:
             reply = str(e).split(": ", 1)[-1]
         except Exception:
