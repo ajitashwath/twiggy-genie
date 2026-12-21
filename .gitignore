@@ -7,3 +7,4 @@ __pycache__/
 *.log
 node_modules/
 *.sqlite*
+.vercel/

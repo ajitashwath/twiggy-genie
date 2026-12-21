@@ -1,5 +1,9 @@
 # Twiggy Genie
 
+**[Open Genie](https://twiggy-genie-self.vercel.app/)** · [API docs](https://twiggy-genie-self.vercel.app/docs) · [Health](https://twiggy-genie-self.vercel.app/health)
+
+The public demo runs on Vercel Hobby with Neon Free PostgreSQL. Use synthetic details only. The first request after inactivity may take longer while compute wakes up.
+
 A simulated food-ordering assistant for Bengaluru, Chennai, Delhi, Hyderabad, Mumbai and Pune. The browser and external MCP clients share a catalogue of 120 restaurants and 3,000 dishes, authenticated carts and a two-stage checkout for high totals. No payment or real delivery occurs.
 
 ## Run locally
@@ -19,10 +23,10 @@ The default agent uses deterministic language rules and MCP tools without a paid
 
 ## Connect an MCP client
 
-Use Streamable HTTP at `http://127.0.0.1:8000/mcp` or replace the base URL with the HTTPS deployment. Create a fresh user with the exact evaluation contract. In PowerShell run
+Use Streamable HTTP at `https://twiggy-genie-self.vercel.app/mcp` or locally at `http://127.0.0.1:8000/mcp`. Create a fresh user with the exact evaluation contract. In PowerShell run
 
 ```powershell
-$base = 'http://127.0.0.1:8000'
+$base = 'https://twiggy-genie-self.vercel.app'
 $profile = '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
 $token = (Invoke-RestMethod -Method Post -Uri "$base/api/eval/token" -ContentType 'application/json' -Body $profile).token
 npx --yes @modelcontextprotocol/inspector --cli "$base/mcp" --transport http --header "Authorization: Bearer $token" --method tools/list
@@ -70,6 +74,10 @@ Timing starts after token creation and includes chat, verification reads and app
 The 14 local tests cover authentication, filters, direct unsafe adds, isolation, expiry, replay races, high totals, simulation and multi-turn edits. MCP Inspector CLI listed all nine typed tools. The SDK smoke test exercised authenticated checkout, cancellation and replay rejection.
 
 ## Deploy
+
+For Vercel, select FastAPI and connect an empty Neon database in the same region as the function. Set the production `DATABASE_URL` using the integration. The app initializes its tables automatically. On another host, set `TWIGGY_POSTGRES_URL` to opt into PostgreSQL. Never commit connection strings. Redeploy from the repository root with `vercel deploy --prod`, then run `uv run python smoke.py https://twiggy-genie-self.vercel.app` against the production alias. The live site was deployed directly, so a Git push alone does not update it.
+
+### Self-hosting with SQLite
 
 Build from the supplied Dockerfile. Attach a persistent volume at `/data` and route HTTPS to the container's `PORT` (default 8000). The container writes SQLite to `/data/twiggy.db`. Outside Docker set `TWIGGY_DB` to override the default file `./twiggy.db`.
 

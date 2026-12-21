@@ -92,8 +92,51 @@ menus = {
 }
 
 
+# Hosted deployments use an isolated Neon database. Never fall back to a
+# serverless function's local disk if its database credentials are missing.
+POSTGRES = bool(os.getenv("VERCEL") or os.getenv("TWIGGY_POSTGRES_URL"))
+if POSTGRES:
+    from psycopg.rows import dict_row
+    from psycopg_pool import ConnectionPool
+
+    pool = ConnectionPool(
+        os.getenv("TWIGGY_POSTGRES_URL") or os.environ["DATABASE_URL"],
+        min_size=0,
+        max_size=5,
+        max_idle=45,
+        timeout=15,
+        check=ConnectionPool.check_connection,
+        kwargs={
+            "row_factory": dict_row,
+            "prepare_threshold": None,
+            "connect_timeout": 10,
+        },
+    )
+
+
+class PostgresTransaction:
+    def __init__(self, conn):
+        self.conn = conn
+
+    def execute(self, statement, params=()):
+        # Both engines receive bound values. Lock the owner row before
+        # reading mutable cart and preview state to prevent duplicate orders.
+        if statement.startswith(
+            (
+                "SELECT * FROM users WHERE id=",
+                "SELECT * FROM orders WHERE uid=? AND id=",
+            )
+        ):
+            statement += " FOR UPDATE"
+        return self.conn.execute(statement.replace("?", "%s"), params)
+
+
 @contextmanager
 def db():
+    if POSTGRES:
+        with pool.connection() as conn:
+            yield PostgresTransaction(conn)
+        return
     c = sqlite3.connect(os.getenv("TWIGGY_DB", "twiggy.db"), timeout=8)
     c.row_factory = sqlite3.Row
     try:
@@ -105,13 +148,23 @@ def db():
 
 
 def init():
-    with db() as c:
-        c.executescript("""
+    schema = """
     CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,email TEXT UNIQUE,password BLOB,profile TEXT,cart TEXT DEFAULT '{}',preview TEXT,conversation TEXT DEFAULT '{}');
     CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY,uid INTEGER REFERENCES users(id),expiry REAL);
     CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY,uid INTEGER REFERENCES users(id),snapshot TEXT,created REAL,cancelled INTEGER DEFAULT 0);
     CREATE INDEX IF NOT EXISTS history ON orders(uid,created);
-    """)
+    """
+    with db() as c:
+        if POSTGRES:
+            c.execute("SELECT pg_advisory_xact_lock(602341)")
+            schema = (
+                schema.replace("id INTEGER PRIMARY KEY", "id SERIAL PRIMARY KEY")
+                .replace("BLOB", "BYTEA")
+                .replace("REAL", "DOUBLE PRECISION")
+            )
+        for statement in schema.split(";"):
+            if statement.strip():
+                c.execute(statement)
 
 
 def account(c):

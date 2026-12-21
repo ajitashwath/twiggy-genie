@@ -1,6 +1,6 @@
 # Twiggy architecture
 
-The service runs one ASGI process. FastAPI handles accounts, the web UI and JSON commerce calls. The official Python MCP SDK handles Streamable HTTP at `/mcp`. Both paths use the same tool functions and SQLite database.
+FastAPI handles accounts, the web UI and JSON commerce calls. The official Python MCP SDK handles Streamable HTTP at `/mcp`. Both paths use the same tool functions and database. The public Vercel deployment uses Neon PostgreSQL. Local development defaults to SQLite.
 
 ```mermaid
 flowchart LR
@@ -11,7 +11,7 @@ flowchart LR
   G -->|call_tool| M
   B -->|/api/tools/name| M
   M --> C[Commerce rules]
-  C --> D[(SQLite)]
+  C --> D[(PostgreSQL or SQLite)]
   C --> R[Read-only JSON catalogue]
   D -->|order and cart snapshots| S[SSE]
   S --> W
@@ -19,10 +19,10 @@ flowchart LR
 
 ## Identity and storage
 
-- `main.py` issues random 256-bit bearer tokens valid for 24 hours. SQLite stores token digests. Passwords use scrypt and a fresh 16-byte salt. The middleware checks every protected HTTP request and sets a request-local user ID. Clients cannot select a user ID as a tool parameter.
+- `main.py` issues random 256-bit bearer tokens valid for 24 hours. The database stores token digests. Passwords use scrypt and a fresh 16-byte salt. The middleware checks every protected HTTP request and sets a request-local user ID. Clients cannot select a user ID as a tool parameter.
 - `users` stores an optional email and password, validated profile, cart quantities, active preview and small conversation state. Anonymous evaluations create independent rows. `sessions` maps token hashes to users. `orders` stores owner, immutable cart snapshot, creation time and cancellation flag. Ownership checks are part of the lookup.
 - `commerce.py` loads the supplied JSON at startup, indexed by original IDs. It removes every restaurant description before indexing menus. No description reaches the planner, MCP output or UI. The optional model sees only the user utterance. The browser uses text nodes for returned data.
-- SQLite transactions use BEGIN IMMEDIATE to serialize writes. Chat turns are serialized per user within the process using a bounded pool of locks. Run one worker with a persistent disk. For multiple replicas, move state and transaction locks to a shared relational database and use a shared stream or queue for status events.
+- SQLite transactions use BEGIN IMMEDIATE to serialize writes on a single persistent disk. PostgreSQL uses row locks on cart and order lookups, a transaction-level advisory lock during schema initialization and a bounded connection pool. Expiry and creation timestamps use double precision. Chat turns are serialized within each process. Across serverless instances, simultaneous conversations can supersede each other's previews. The database still checks and consumes the current confirmation atomically.
 
 ## Cart and delivery
 
@@ -32,7 +32,7 @@ Vegetarian allows veg, Jain also requires the Jain flag, eggetarian allows veg a
 
 Travel time is the ceiling of three minutes per kilometre using a local equirectangular distance estimate. Coordinates default to the selected city centre. A dish ETA adds prep minutes. Cart ETA uses the slowest dish, assuming parallel preparation. The catalogue’s is_open flag is authoritative. Prices are rupees with no simulated fees.
 
-The simulator computes status from elapsed wall time at read time, so it survives restarts without a background worker. Every 15 seconds the order advances through PLACED, ACCEPTED, PREPARING, OUT_FOR_DELIVERY and DELIVERED. Cancellation is available during the first two stages. The SSE route compares snapshots once per second, emits changes and reconnects after five minutes. Simulation time is accelerated independently of the estimated delivery time.
+The simulator computes status from elapsed wall time at read time, so it survives restarts without a background worker. Every 15 seconds the order advances through PLACED, ACCEPTED, PREPARING, OUT_FOR_DELIVERY and DELIVERED. Cancellation is available during the first two stages. The SSE route compares snapshots every three seconds and emits changes. The browser reconnects after 90 seconds. Simulation time is accelerated independently of the estimated delivery time.
 
 ## Consent and planning
 

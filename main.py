@@ -12,6 +12,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from mcp.server.fastmcp.exceptions import ToolError
+from psycopg.errors import UniqueViolation
 from pydantic import BaseModel, Field
 
 from agent import stream
@@ -104,8 +105,9 @@ def guest(p: Profile):
         return session(
             c,
             c.execute(
-                "INSERT INTO users(profile) VALUES(?)", (p.model_dump_json(),)
-            ).lastrowid,
+                "INSERT INTO users(profile) VALUES(?) RETURNING id",
+                (p.model_dump_json(),),
+            ).fetchone()["id"],
         )
 
 
@@ -132,11 +134,11 @@ def signup(body: Signup):
             return session(
                 c,
                 c.execute(
-                    "INSERT INTO users(email,password,profile) VALUES(?,?,?)",
+                    "INSERT INTO users(email,password,profile) VALUES(?,?,?) RETURNING id",
                     (body.email.lower(), hashed, body.profile.model_dump_json()),
-                ).lastrowid,
+                ).fetchone()["id"],
             )
-    except sqlite3.IntegrityError:
+    except (sqlite3.IntegrityError, UniqueViolation):
         raise HTTPException(409, "Email already in use")
 
 
@@ -202,7 +204,7 @@ async def execute(name: str, args: dict):
 async def events():
     async def updates():
         last = None
-        for i in range(300):
+        for i in range(30):
             history = [o.model_dump() for o in order_history()]
             snapshot = {"orders": history, "cart": view_cart().model_dump()}
             if snapshot != last:
@@ -210,7 +212,7 @@ async def events():
                 last = snapshot
             elif i % 10 == 0:
                 yield ": ping\n\n"
-            await asyncio.sleep(1)
+            await asyncio.sleep(3)
 
     return StreamingResponse(
         updates(),
