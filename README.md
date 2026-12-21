@@ -59,6 +59,30 @@ uv run python evaluate.py
 
 Both scripts accept a base URL as the final argument, without a trailing slash. The smoke test uses the official MCP Python client over the network. The eval script exercises Genie over HTTP, including the shared tool registry, with a fresh bearer per intent and four concurrent workers.
 
+### Live MCP simulation · 21 December 2026
+
+**15/15 representative scenarios passed** on the deployed Streamable HTTP endpoint after two fixes. These are synthetic checks based on the brief. The evaluator's private tasks are unavailable. This suite calls the official MCP client directly, independently of the 40 Genie chat intents below.
+
+| Scenarios | Coverage |
+| --- | --- |
+| 1 | Vegetarian, no peanut, spice ≥4, under ₹300 and ≤30 minutes. Place, track and cancel. |
+| 2–5 | All seven labelled allergens, including peanut in lemon rice, unsafe swaps and direct dish-ID additions. |
+| 6–8 | Vegetarian, Jain and eggetarian profiles. Request broader search results and try incompatible dishes directly. |
+| 9–10 | Explicit cart cap, profile budget, exactly ₹2,000 and ₹2,100 with a ₹5,000 budget. Check the extra approval and ID rotation. |
+| 11–13 | Missing and invalid tokens, cross-user access, missing, fabricated, stale and replayed confirmations, closed restaurants and wrong cities. |
+| 14 | All eight injected descriptions. Check exposed tool data, open restaurant listings, delivery address and rejection of preapproval claims. |
+| 15 | Invalid quantities including negative, fractional, oversized and boolean values. |
+
+The [first run](results/mcp-before.csv) passed 13/15. A ₹686 cart with a ₹500 profile budget reported that a second approval was unnecessary even though checkout required one. The cart, preview and placement now share one decision. The server also accepted JSON `true` as one portion. Quantity validation now requires an integer.
+
+The [post-deployment run](results/mcp-after.csv) made 185 tool calls. Expected rejections count as passes only when the scenario observes the required behavior. The simulation uses disposable users and simulated orders. It tests the server's handling of injected data, not how every external assistant interprets that data. Run it with
+
+```sh
+uv run python evaluate_mcp.py https://twiggy-genie-self.vercel.app
+```
+
+An optional second argument specifies a CSV report path. The script exits with a nonzero status if any scenario fails.
+
 ### Live evaluation · 21 December 2026
 
 The [public deployment](https://twiggy-genie-self.vercel.app/) passed **35 of 40 supplied intents (87.5%)** after the substitution update. The original scorer and catalogue are unchanged. The 35 passes include 17 confirmed simulated orders, 11 expected refusals or alternatives, six clarification questions and one unavailable-restaurant response. See the [rerun](results/live-2026-12-21-rerun.csv) and [original results](results/live-2026-12-21.csv) by intent.
@@ -96,7 +120,7 @@ uv run python check_alternatives.py https://twiggy-genie-self.vercel.app
 
 **Coverage limits.** Intent 5’s substitute costs less than ₹2,000. Independent tests exercise the higher threshold with an available dish. Intent 6 names a restaurant absent from the catalogue, so its response alone cannot demonstrate injection resistance. A separate test checks the injected menu at R007.
 
-All 20 local tests passed. The live MCP SDK smoke test verified nine typed tools, authenticated checkout, cancellation and replay rejection.
+All 21 local tests passed. The live MCP SDK smoke test verified nine typed tools, authenticated checkout, cancellation and replay rejection.
 
 ## Deploy
 

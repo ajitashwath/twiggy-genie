@@ -138,11 +138,30 @@ def test_double_submit(client):
 @pytest.mark.parametrize("budget,n", [(300, 1), (5000, 6)])
 def test_second_consent(client, budget, n):
     login(client, budget=budget)
-    k = preview(client, n)
+    added = tool(client, "add_to_cart", dish_id="D0001", quantity=n).json()
+    shown = tool(client, "preview_order").json()
+    for cart in [added, tool(client, "view_cart").json(), shown]:
+        assert cart["requires_second_confirmation"] is True
+        assert cart["over_budget"] == (cart["total"] > budget)
+    k = shown["confirmation_id"]
     result = place(client, k).json()
     assert result["status"] == "CONFIRM_AGAIN" and not client.get("/api/orders").json()
     assert place(client, k).status_code == 400
     assert place(client, result["confirmation_id"]).json()["status"] == "PLACED"
+
+
+def test_quantity_type_and_exact_threshold(client):
+    login(client, city="Pune", budget=2000)
+    for qty in (True, False, 1.5, 101, -1):
+        assert (
+            tool(client, "add_to_cart", dish_id="D0558", quantity=qty).status_code
+            == 400
+        )
+        assert not tool(client, "view_cart").json()["items"]
+    tool(client, "add_to_cart", dish_id="D0558", quantity=20)
+    shown = tool(client, "preview_order").json()
+    assert shown["total"] == 2000 and not shown["requires_second_confirmation"]
+    assert place(client, shown["confirmation_id"]).json()["status"] == "PLACED"
 
 
 def test_lifecycle(client):

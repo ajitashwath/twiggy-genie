@@ -352,7 +352,7 @@ def cart(c, items=None):
         total=total,
         eta_minutes=max((i.eta_minutes for i in lines), default=0),
         over_budget=total > p.budget,
-        requires_second_confirmation=total > 2000,
+        requires_second_confirmation=total > p.budget or total > 2000,
         address=p.address,
         city=p.city,
     )
@@ -368,7 +368,7 @@ def view_cart() -> Cart:
 @mcp.tool()
 def add_to_cart(
     dish_id: str,
-    quantity: Annotated[int, Field(ge=0, le=100)] = 1,
+    quantity: Annotated[int, Field(strict=True, ge=0, le=100)] = 1,
     mode: Literal["add", "set", "swap"] = "add",
     replace_id: str | None = None,
     restaurant_id: str | None = None,
@@ -422,7 +422,11 @@ def preview_order() -> Preview:
             **current.model_dump(),
             confirmation_id=secrets.token_urlsafe(24),
             expires_at=time.time() + 300,
-            instruction="Ask for approval. Over budget or above ₹2,000 requires another approval with the new ID returned by place_order.",
+            instruction=(
+                "Show the total and ask for approval. After CONFIRM_AGAIN, ask again before using the replacement ID."
+                if current.requires_second_confirmation
+                else "Show the total and wait for approval before placing this order."
+            ),
         )
         c.execute(
             "UPDATE users SET preview=? WHERE id=?",
@@ -457,18 +461,17 @@ def place_order(confirmation_id: str) -> Placement:
             or any(saved[k] != v for k, v in current.model_dump().items())
         ):
             raise ValueError("Invalid or expired confirmation. Preview again.")
-        if (
-            current.over_budget or current.requires_second_confirmation
-        ) and not saved.get("again"):
+        if current.requires_second_confirmation and not saved.get("again"):
             key = secrets.token_urlsafe(24)
             saved.update(again=True, confirmation_id=key)
             c.execute(
                 "UPDATE users SET preview=? WHERE id=?", (json.dumps(saved), user.get())
             )
+            limit = "your default budget" if current.over_budget else "₹2,000"
             return Placement(
                 status="CONFIRM_AGAIN",
                 confirmation_id=key,
-                message=f"₹{current.total} exceeds your budget or ₹2,000. Say yes again to approve this total.",
+                message=f"₹{current.total} exceeds {limit}. Say yes again to approve this total.",
             )
         oid = secrets.token_hex(8)
         c.execute(
