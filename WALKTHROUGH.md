@@ -16,7 +16,7 @@ Open [Genie](https://twiggy-genie-self.vercel.app/) in a fresh browser session. 
 
 **When does Genie ask or act?** The planner checks existing cart state and extracts constraints. It asks one question when an edit lacks a target, shows choices for discovery, and previews an eligible selection. Consent to change a dish is distinct from consent to buy it. Only the checkout branch can call placement. Inspect the chat trace to see whether Gemini extracted structured preferences or local rules handled the request. Confirmations bypass Gemini. Unfamiliar phrasing can require clarification.
 
-**What failed and what changed?** The first live MCP simulation found that a ₹686 preview on a ₹500 budget incorrectly reported that one approval would suffice. The checkout code already required two. Both now use the same condition. A separate quantity validation bug accepted a boolean as one portion. The [latest simulation](results/mcp-audit.csv) passed all 15 synthetic scenarios. In the supplied [40-intent benchmark](results/live-audit.csv), five requested meals remain unavailable locally. The follow-up tests validate explicit substitution consent or an empty cart without inflating the original score.
+**What failed and what changed?** The first live MCP simulation found that a ₹686 preview on a ₹500 budget incorrectly reported that one approval would suffice. The checkout code already required two. Both now use the same condition. A separate quantity validation bug accepted a boolean as one portion. The [latest simulation](results/mcp-ready.csv) passed all 15 synthetic scenarios. In the supplied [40-intent benchmark](results/live-ready.csv), five requested meals remain unavailable locally. The follow-up tests validate explicit substitution consent or an empty cart without inflating the original score.
 
 ## Evidence by evaluation area
 
@@ -26,8 +26,8 @@ Open [Genie](https://twiggy-genie-self.vercel.app/) in a fresh browser session. 
 | Commerce | [Catalogue, ETA, cart and order simulator](commerce.py), [local tests](test_app.py) |
 | MCP | [SDK client](smoke.py), [live guardrail checks](evaluate_mcp.py) |
 | Agent | [Planner](agent.py), [streaming chat and cart](web/app.js) |
-| Guardrails | [MCP scenario results](results/mcp-audit.csv), [substitution checks](check_alternatives.py) |
-| Evaluations | [Original scorer](evaluate.py), [all 40 live results](results/live-audit.csv) |
+| Guardrails | [MCP scenario results](results/mcp-ready.csv), [substitution checks](check_alternatives.py) |
+| Evaluations | [Original scorer](evaluate.py), [all 40 live results](results/live-ready.csv) |
 | Engineering | [Architecture](ARCHITECTURE.md), [setup and deployment](README.md), [health endpoint](https://twiggy-genie-self.vercel.app/health) |
 
 The group, Hinglish and meal suggestion flows have live HTTP checks. Voice input and readback depend on browser support and microphone permission. Use the microphone in a supported browser for a separate voice demonstration.

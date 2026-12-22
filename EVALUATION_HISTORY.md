@@ -2,6 +2,20 @@
 
 For the audited deployment, see the [latest results](README.md#verification-and-results). These measurements describe earlier versions.
 
+### Redesign verification
+
+These runs used a two-second minimum interval between intent starts. Changes between these three runs were confined to the browser UI. The subsequent submission build also expanded local parsing of combined constraints. The final release results are in the [README](README.md#final-production-audit).
+
+| Version | Chat | Simulated MCP scenarios |
+| --- | --- | --- |
+| Initial redesign | [35/40](results/live-redesign.csv) | [15/15](results/mcp-redesign.csv) |
+| Removed stale cart actions and adjusted landscape layout | [35/40](results/live-final-ui.csv) | [15/15](results/mcp-final-ui.csv) |
+| Disabled busy controls during refresh | [35/40](results/live-release.csv) | [15/15](results/mcp-release.csv) |
+
+The last UI-only build hit a model timeout on intent 1. The local fallback still met all constraints.
+
+The earlier [pre-redesign chat](results/live-audit.csv) and [MCP audit](results/mcp-audit.csv) used the same backend.
+
 ### Live MCP simulation · 21 December 2026
 
 **15/15 representative scenarios passed** on the deployed Streamable HTTP endpoint after two fixes. These are synthetic checks based on the brief. The evaluator's private tasks are unavailable. This suite calls the official MCP client directly, independently of the 40 Genie chat intents below.

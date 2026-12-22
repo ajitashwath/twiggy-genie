@@ -214,3 +214,26 @@ dialog{padding:32px;width:min(460px,94vw);max-height:90dvh;overflow:auto;border:
  .talking.cart-open .line{margin:12px 0;padding:14px 0}
  .guard{padding:12px}
 }
+
+#orderUpdate{margin-bottom:14px}
+body[aria-busy=true] button{pointer-events:none;opacity:.65}
+body[aria-busy=true] #send{cursor:progress}
+@media(max-height:540px){
+ body.talking{--header:54px}
+ .talking #chat{padding-bottom:6px}
+ .talking .toolbar{padding:0}
+ .talking #newChat{min-height:32px}
+ .talking #feed{padding:8px 3px;gap:5px}
+ .talking .bubble{padding:9px 13px;font-size:14px}
+ .talking #composer{display:flex;align-items:center;gap:5px;padding:5px 8px 5px 14px;border-radius:18px}
+ .talking #message{height:25px!important;min-height:25px;max-height:42px}
+ .talking .controls{margin:0;gap:5px}
+ .talking #prefs,.talking footer span{display:none}
+ .talking #mic,.talking #send{width:35px;height:35px}
+ .talking footer{margin-top:4px}
+ .talking .actions button{padding:8px 12px}
+}
+@media(max-width:540px) and (max-height:540px){
+ .talking #locationBtn{top:28px}
+ .talking .brand{padding-top:5px}
+}

@@ -10,7 +10,7 @@
 <link rel="preload" href="/picks.webp" as="image">
 <link rel="stylesheet" href="/style.css">
 </head>
-<body>
+<body aria-busy="true">
 <header><div class="bar">
 <div class="brand"><img src="/art.svg" alt="" width="44" height="44">Twiggy<span>Genie</span></div>
 <button id="locationBtn" aria-label="Change delivery location"><i data-icon="pin"></i><span id="city">Bengaluru</span><i data-icon="down"></i></button>
@@ -23,6 +23,7 @@
 <section id="chat" aria-label="Genie chat">
 <div class="toolbar"><span class="dot"></span>Genie online<div class="space"></div><button id="newChat"><i data-icon="plus"></i>New chat</button></div>
 <div id="welcome">
+<button id="orderUpdate" class="notice" aria-live="polite" hidden></button>
 <h1>What are you <em>craving?</em></h1>
 <p>Tell Genie what you feel like eating, your budget, or how soon you need it.</p>
 </div>

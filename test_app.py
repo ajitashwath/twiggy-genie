@@ -534,3 +534,42 @@ def test_decline_while_editing_keeps_budget(client):
     assert (
         tool(client, "add_to_cart", dish_id=item["id"], quantity=5).status_code == 400
     )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Order something spicy under ₹300 that arrives in 30 minutes, no peanuts, I am vegetarian",
+        "Show something spicy, I'm vegetarian, without peanuts, within 30 minutes, below 300",
+        "Something spicy in 30 min under 300 no peanuts I’m vegetarian",
+    ],
+)
+def test_combined_local_filters(client, provider, text):
+    calls = provider({"action": "unsupported"})
+    login(client, diet="nonveg")
+    events = chat(client, text)
+    assert not calls and route(events)["reason"] == "local_match"
+    args = next(
+        e["data"]["args"]
+        for e in events
+        if e["event"] == "tool" and e["data"]["name"] == "search_restaurants"
+    )
+    assert args["veg"] and args["min_spice"] == 4 and args["max_eta"] == 30
+    assert args["max_price"] == 299 and "peanut" in args["exclude_allergens"]
+    assert any(e["event"] in ("preview", "options") for e in events)
+    assert client.get("/api/orders").json() == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "dosa under 300 under 150",
+        "something spicy under 300 without cashews",
+        "dosa within 30 minutes and noodles",
+        "something spicy in half an hour",
+    ],
+)
+def test_partial_clauses_need_interpretation(text):
+    from agent import understood_locally
+
+    assert not understood_locally(text)

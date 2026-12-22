@@ -54,7 +54,25 @@ function post(cls,txt){
  return e
 }
 async function cart(){
- const c=cartData=await api('cart'),box=$('#cart')
+ const c=await api('cart')
+ renderCart(c)
+}
+function setBusy(value){
+ busy=value
+ document.querySelectorAll('#cart button,.actions button,.choice,#send,#newChat,#mic,[data-prompt]').forEach(b=>b.disabled=value)
+ feed.setAttribute('aria-busy',String(value))
+}
+function invalidateActions(){
+ feed.querySelectorAll('.actions,.choice').forEach(x=>x.remove())
+}
+function sameCart(a,b){
+ return a&&b&&a.total===b.total&&a.address===b.address&&a.city===b.city&&
+  a.items.length===b.items.length&&a.items.every((item,i)=>
+   item.id===b.items[i].id&&item.quantity===b.items[i].quantity)
+}
+function renderCart(c){
+ cartData=c
+ const box=$('#cart')
  $('#count').textContent=$('#mobileCount').textContent=c.items.reduce((n,i)=>n+i.quantity,0)
  $('#mobileCount').classList.toggle('zero',!c.items.length)
  $('#mobileCart').setAttribute('aria-label','Your cart, '+$('#mobileCount').textContent+($('#mobileCount').textContent==='1'?' item':' items'))
@@ -67,15 +85,29 @@ async function cart(){
  for(const i of c.items){
   const line=node(box,'line')
   node(line,'',i.name,'b')
-  node(line,'',i.veg_type+' · Spice '+i.spice_level+'/5 · '+(i.allergens.join(', ')||'No listed allergens'),'small')
+  node(line,'',i.veg_type+' · Spice '+i.spice_level+'/5 · '+(i.allergens.join(', ').replaceAll('_',' ')||'No listed allergens'),'small')
   const row=node(line,'row'),qty=node(row,'qty')
   const change=async n=>{
    if(busy)return
-   try{await api('tools/add_to_cart',{dish_id:i.id,mode:'set',quantity:i.quantity+n});await cart();if(cartData.items.length)ask('Preview');else post('notice','Cart cleared.')}catch(e){
+   setBusy(true)
+   let updated
+   try{
+    updated=await api('tools/add_to_cart',{dish_id:i.id,mode:'set',quantity:i.quantity+n})
+    invalidateActions()
+    renderCart(updated)
+   }catch(e){
     const warning=$('#cart .error')||node(box,'error')
     warning.setAttribute('role','alert')
     warning.textContent=e.message
     warning.scrollIntoView({block:'nearest'})
+    return
+   }finally{
+    setBusy(false)
+   }
+   if(updated.items.length)await ask('Preview')
+   else{
+    displayCart(false)
+    if(document.body.classList.contains('talking'))post('notice','Cart cleared.')
    }
   }
   button(qty,'−',()=>change(-1)).setAttribute('aria-label','Decrease '+i.name)
@@ -90,15 +122,17 @@ async function cart(){
  button(box,'Review order',()=>ask('Preview'),'primary')
  button(box,'Invite friends',shareCart,'share')
  button(box,'Clear cart',()=>ask('Clear cart'))
+ if(busy)setBusy(true)
 }
 async function ask(text){
  if(!text.trim()||busy)return
- busy=true;$('#send').disabled=true;msg.value='';msg.style.height=''
+ setBusy(true);msg.value='';msg.style.height=''
  if(!wide.matches || !document.body.classList.contains('talking'))displayCart(false)
- $('#newChat').disabled=true
- document.querySelectorAll('.actions,.choice').forEach(x=>x.remove())
+ $('#orderUpdate').hidden=true
+ invalidateActions()
  post('bubble mine',text)
  msg.placeholder='Ask for an edit or a different dish…'
+ const previousCart=cartData
  let reply,preview=null,alternative=false,tools
  const pending=post('trace pending','Finding the best match…')
  try{
@@ -116,23 +150,29 @@ async function ask(text){
    }
    if(event==='preview')preview=data
    if(event==='alternative')alternative=true
-   if(event==='options')data.forEach((d,i)=>button(feed,(i+1)+'. '+d.quantity+' × '+d.name+' · ₹'+d.price*d.quantity+' · '+d.eta_minutes+' min · '+d.restaurant,()=>ask('Option '+(i+1)),'choice'))
+   if(event==='options')data.forEach((d,i)=>{
+    const label=(i+1)+'. '+d.quantity+' × '+d.name+' · ₹'+d.price*d.quantity+' · '+d.eta_minutes+' min · '+d.restaurant
+    button(feed,label,()=>ask('Option '+(i+1)),'choice').disabled=busy
+   })
    if(event==='text'){pending.remove();reply??=post('bubble','');reply.textContent+=data}
    else feed.append(pending)
    feed.scrollTop=feed.scrollHeight
   })
-  if(alternative||preview||reply?.textContent.includes('yes again')){
+  await cart()
+  const second=reply?.textContent.includes('yes again')
+  const changed=(preview&&!sameCart(preview,cartData))||(second&&!sameCart(previousCart,cartData))
+  if(changed)post('notice','Cart changed. Review your cart again before ordering.')
+  else if(alternative||preview||second){
    const a=post('actions','')
    const label=alternative?'Add alternative for review':!preview?'Confirm total and place order':preview.requires_second_confirmation?'Continue to second approval':'Place order · ₹'+preview.total
    button(a,label,()=>ask('Yes'),'primary')
    button(a,'No thanks',()=>ask('No'))
   }
   if(voice&&reply&&window.speechSynthesis){const speech=new SpeechSynthesisUtterance(reply.textContent);speech.lang='en-IN';speechSynthesis.speak(speech)}
-  await cart()
   if(!cartData.items.length)displayCart(false)
   else if(wide.matches&&preview)displayCart(true)
  }catch(e){post('notice',e.message)}
- finally{pending.remove();busy=false;voice=false;$('#newChat').disabled=false;$('#send').disabled=false;feed.scrollTop=feed.scrollHeight}
+ finally{pending.remove();setBusy(false);voice=false;feed.scrollTop=feed.scrollHeight}
 }
 function show(title){
  modal.replaceChildren();node(modal,'',title,'h2').id='modalTitle'
@@ -167,7 +207,7 @@ async function joinCart(invite){
   const data=await api('group/menu',{invite})
   node(modal,'',data.restaurant+' · '+data.city,'b')
   node(modal,'','The host reviews and places the order. Menu choices follow both profiles and the remaining budget.','p')
-  button(modal,'Check my preferences · '+p.diet+' · '+(p.allergens.join(', ')||'No exclusions'),profile,'share')
+  button(modal,'Check my preferences · '+p.diet+' · '+(p.allergens.join(', ').replaceAll('_',' ')||'No exclusions'),profile,'share')
   if(!data.dishes.length)node(modal,'notice','No dishes fit the current group order.')
   const status=node(modal,'')
   for(const d of data.dishes){
@@ -181,7 +221,7 @@ async function joinCart(invite){
      add.textContent='Added';status.textContent=d.name+' added to the group cart.'
     }catch(e){add.textContent='Unavailable';status.textContent=e.message;modal.scrollIntoView()}
    },'primary')
-   node(line,'',d.veg_type+' · '+(d.allergens.join(', ')||'No listed allergens'),'small')
+   node(line,'',d.veg_type+' · '+(d.allergens.join(', ').replaceAll('_',' ')||'No listed allergens'),'small')
   }
  }catch(e){node(modal,'error',e.message)}
 }
@@ -237,15 +277,24 @@ async function listen(){
  while(true){
   try{
    await read(await api('events',null,'GET',true),({orders,cart:updated})=>{
-    if(JSON.stringify(updated)!==JSON.stringify(cartData)){
-     if(!busy&&cartData&&updated.items.length&&JSON.stringify(updated.items)!==JSON.stringify(cartData.items)){
-      document.querySelectorAll('.actions,.choice').forEach(x=>x.remove())
-      post('notice','Cart updated. Review the new total before ordering.')
-     }
-     cart()
+    if(!busy&&cartData&&!sameCart(updated,cartData)){
+      invalidateActions()
+      if(!updated.items.length)displayCart(false)
+      if(document.body.classList.contains('talking')){
+       post('notice',updated.items.length?'Cart updated. Review the new total before ordering.':'Cart cleared.')
+      }
+     renderCart(updated)
     }
     for(const o of orders){
-     if(lastOrders[o.order_id]&&lastOrders[o.order_id]!==o.status)post('notice',o.restaurant+' · '+o.status.replaceAll('_',' '))
+     if(lastOrders[o.order_id]&&lastOrders[o.order_id]!==o.status){
+      const update=o.restaurant+' · '+o.status.replaceAll('_',' ')
+      if(document.body.classList.contains('talking'))post('notice',update)
+      else{
+       const status=$('#orderUpdate')
+       status.textContent=update
+       status.hidden=false
+      }
+     }
      lastOrders[o.order_id]=o.status
     }
    })
@@ -255,36 +304,37 @@ async function listen(){
 async function init(){
  if(!token)token=localStorage.token=(await api('eval/token',{city:'Bengaluru',diet:'veg',budget:500,allergens:[]})).token
  p=await api('profile')
- const mode=await api('chat/config')
+ const mode=await api('chat/config').catch(()=>({gemini_configured:false}))
  $('#aiMode').hidden=!mode.gemini_configured
  $('#gemini').checked=mode.gemini_configured&&localStorage.gemini!=='off'
  $('#gemini').onchange=()=>{localStorage.gemini=$('#gemini').checked?'on':'off'}
  $('#city').textContent=p.city
  $('#accountName').textContent=localStorage.email?'Profile':'Guest'
- for(const [k,label] of [['leaf',{veg:'Vegetarian',jain:'Jain',eggetarian:'Eggetarian',nonveg:'Non-veg'}[p.diet]],['wallet','₹'+p.budget],...(p.allergens.length?[['shield','Avoid '+p.allergens.join(', ')]]:[]),['edit','Preferences']]){
+ for(const [k,label] of [['leaf',{veg:'Vegetarian',jain:'Jain',eggetarian:'Eggetarian',nonveg:'Non-veg'}[p.diet]],['wallet','₹'+p.budget],...(p.allergens.length?[['shield','Avoid '+p.allergens.join(', ').replaceAll('_',' ')]]:[]),['edit','Preferences']]){
   const btn=button($('#prefs'),label,profile)
   btn.type='button';btn.setAttribute('aria-label',label+', edit preferences')
   if(k)btn.insertAdjacentHTML('afterbegin',icon(k))
  }
  $('#profileBtn').onclick=$('#locationBtn').onclick=profile
- $('#historyBtn').onclick=history
+ $('#historyBtn').onclick=$('#orderUpdate').onclick=history
  $('#close').onclick=()=>dialog.close()
- $('#mobileCart').onclick=()=>{displayCart($('#basket').hidden);cart()}
+ $('#mobileCart').onclick=()=>{displayCart($('#basket').hidden);if(!busy)cart().catch(e=>node($('#cart'),'error',e.message))}
  $('#closeCart').onclick=$('#scrim').onclick=hideCart
  wide.onchange=()=>displayCart(!$('#basket').hidden)
  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!dialog.open&&!$('#basket').hidden)hideCart()})
  $('#newChat').onclick=async()=>{
   if(busy)return
-  busy=true
+  setBusy(true)
   try{
    const r=await api('chat',{message:'No'},'POST',true)
    await r.text()
+   await cart()
    feed.replaceChildren()
    document.body.classList.remove('talking')
    displayCart(false)
    msg.value='';msg.style.height='';msg.placeholder=homeHint;msg.focus()
   }catch(e){post('notice',e.message)}
-  finally{busy=false}
+  finally{setBusy(false)}
  }
  msg.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();ask(msg.value)}}
  msg.oninput=()=>{msg.style.height='auto';msg.style.height=msg.scrollHeight+'px'}
@@ -301,7 +351,9 @@ async function init(){
   s.onerror=()=>post('notice','Couldn’t hear you. Check microphone access or type your request.')
   s.start()
  }
- await cart();listen()
+ await cart()
+ document.body.removeAttribute('aria-busy')
+ listen()
  const openInvitation=()=>{
   const invite=new URLSearchParams(location.hash.slice(1)).get('join')
   if(invite)joinCart(invite)
@@ -310,4 +362,10 @@ async function init(){
  dialog.addEventListener('close',()=>{if(location.hash.startsWith('#join='))window.history.replaceState(null,'',location.pathname)})
  openInvitation()
 }
-init().catch(e=>post('notice',e.message))
+$('#composer').onsubmit=e=>e.preventDefault()
+setBusy(true)
+init().then(()=>setBusy(false)).catch(e=>{
+ document.body.removeAttribute('aria-busy')
+ post('notice',e.message)
+ button(feed,'Retry connection',()=>location.reload(),'choice')
+})

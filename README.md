@@ -2,7 +2,7 @@
 
 **[Open Genie](https://twiggy-genie-self.vercel.app/)** · [API docs](https://twiggy-genie-self.vercel.app/docs) · [Health](https://twiggy-genie-self.vercel.app/health)
 
-**[Judging walkthrough](WALKTHROUGH.md)** · [Architecture](ARCHITECTURE.md) · [Live chat results](results/live-audit.csv) · [MCP simulation](results/mcp-audit.csv)
+**[Judging walkthrough](WALKTHROUGH.md)** · [Architecture](ARCHITECTURE.md) · [Live chat results](results/live-ready.csv) · [MCP simulation](results/mcp-ready.csv)
 
 The public demo runs on Vercel Hobby with Neon Free PostgreSQL. Use synthetic details only. The first request after inactivity may take longer while compute wakes up.
 
@@ -81,20 +81,20 @@ These scripts accept a base URL without a trailing slash. The smoke test uses th
 
 ### Final production audit
 
-The [40 supplied chat intents](results/live-audit.csv) passed **35/40 (87.5%)** with **zero detected constraint violations**. The [15 simulated MCP scenarios](results/mcp-audit.csv) passed **15/15** across 185 calls.
+The [40 supplied chat intents](results/live-ready.csv) passed **35/40 (87.5%)** with **zero detected constraint violations**. The [15 simulated MCP scenarios](results/mcp-ready.csv) passed **15/15** across 185 calls.
 
 | Metric across 40 chat intents | Result |
 | --- | ---: |
 | Average tool calls | 3.50 |
-| Mean end-to-end time | 1.113 s |
-| Median | 1.115 s |
-| P95 (38th fastest) | 1.726 s |
-| Slowest observed | 2.464 s |
+| Mean end-to-end time | 1.148 s |
+| Median | 1.169 s |
+| P95 (38th fastest) | 1.480 s |
+| Slowest observed | 4.063 s |
 | Gemini attempts including backups | 3 |
 | Timeout or network fallbacks | 0 |
 | Model API cost assuming free-tier quota | $0 |
 
-Timing includes chat, tool execution, verification reads and approvals after token creation. It excludes the minimum 6.5-second interval between starts. The interpreter recorded 36 local matches, 1 direct decisions and 3 successful Gemini interpretations. Attempts include backups that may have been cancelled. Provider billing was not queried. Costs exclude hosting and local compute.
+Timing includes chat, tool execution, verification reads and approvals after token creation. It excludes the minimum two-second interval between starts. The interpreter recorded 37 local matches, 1 direct clarification and 2 successful Gemini interpretations. Attempts include backups that may have been cancelled. Provider billing was not queried. Costs exclude hosting and local compute.
 
 All five original misses (5, 15, 20, 29, 34) involve biryani in Pune or Delhi or dessert in Mumbai or Hyderabad. The five separate [follow-up checks](check_alternatives.py) passed. Four accepted alternatives required separate checkout approval. For the fifth, the cart stayed empty. These checks do not count towards the original score. The dataset and scoring logic are unchanged.
 
@@ -102,9 +102,10 @@ All five original misses (5, 15, 20, 29, 34) involve biryani in Pune or Delhi or
 
 - **Auth and commerce** — Production checks cover sign-up, login, logout, profile persistence, user isolation and a real SSE stream through all five order states. MCP tracking confirmed delivery and rejected late cancellation.
 - **MCP** — Inspector CLI 1.0.9 listed all eight required tools and `order_history` with input and output schemas. The SDK smoke test covers anonymous rejection, authenticated ordering, cancellation and replay. The 15 scenarios are simulations based on the brief. The evaluator's hidden cases are unavailable.
+- **Redesigned web app** — Tested the production site in a desktop browser and at mobile viewport sizes including 375×812 and 812×375. Checks included a guest profile with four exclusions, suggestions, multi-turn edits, quantity changes, simulated placement and cancellation, New chat and a second tab clearing the cart. Removing the last item now clears obsolete approval buttons. Cart changes disable competing actions until the refresh finishes.
 - **Chat and safety** — A browser session showed tool calls, a ₹272 preview and the live cart. Increasing the quantity above a ₹350 cap failed. After declining, a later yes required a new preview. [Cross-client checks](check_checkout.py) confirmed that declining in chat revokes either MCP approval stage and that a higher caller-supplied ceiling cannot override the chat budget.
 - **Bonus** — Live tests covered a shared cart, invite revocation, meal suggestions, past orders and Hinglish. Speech recognition and readback depend on browser and microphone support. Voice was not verified during this audit.
-- **Scope** — All 59 local tests passed. The original 40 intents contain 13 distinct phrasings, so real-world model usage can vary. Allergen checks reflect the supplied labels only. See the [walkthrough](WALKTHROUGH.md) and [earlier evaluations](EVALUATION_HISTORY.md).
+- **Scope** — All 66 local tests passed. The original 40 intents contain 13 distinct phrasings, so real-world model usage can vary. Allergen checks reflect the supplied labels only. See the [walkthrough](WALKTHROUGH.md) and [earlier evaluations](EVALUATION_HISTORY.md).
 
 ### Reproduce the production audit
 
@@ -112,7 +113,7 @@ Use PowerShell from the repository root. These scripts use synthetic profiles an
 
 ```powershell
 $env:PYTHONUTF8='1'
-$env:EVAL_INTERVAL_SECONDS='6.5'
+$env:EVAL_INTERVAL_SECONDS='2'
 $base='https://twiggy-genie-self.vercel.app'
 uv run python evaluate.py $base results/chat-rerun.csv
 uv run python evaluate_mcp.py $base results/mcp-rerun.csv

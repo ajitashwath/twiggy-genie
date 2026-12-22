@@ -166,17 +166,44 @@ _SIMPLE_MEAL = re.compile(
     r"(?:a |an )?"
     r"(?:(?:light|mild|spicy) )?"
     r"(?:(?:veg|vegetarian|jain) )?"
-    rf"(?:(?:{_MENU_LABEL})s?(?: food)?|breakfast|lunch|dinner|dessert|food)"
+    rf"(?:(?:{_MENU_LABEL})s?(?: food)?|breakfast|lunch|dinner|dessert|food|something (?:spicy|mild|light))"
     rf"(?: for {_PORTIONS})?"
-    rf"(?:,? (?:(?:without|no|i am allergic to) {_ALLERGEN}|{_ALLERGEN} free))?"
-    r"(?: (?:under|within|below) ₹?[1-9]\d{0,4})?(?: please)?"
+)
+# A suffix may contain independent constraints in any order. Only accept
+# clauses the deterministic filter extractor can demonstrably enforce.
+_CLAUSE = re.compile(
+    r",? (?:"
+    r"(?P<max_eta>(?:(?:that )?arrives |delivered )?(?:in|within) [1-9]\d{0,2} (?:minutes?|mins?))"
+    r"|(?P<limit>(?:under|within|below) ₹?[1-9]\d{0,4})"
+    rf"|(?P<exclude_allergens>(?:without|no|i am allergic to) {_ALLERGEN}|{_ALLERGEN} free)"
+    r"|(?P<veg>(?:i am|i'm|i’m) (?:veg|vegetarian))"
+    r"|(?P<diet>(?:i am|i'm|i’m) jain)"
+    r")(?= |,|$)"
 )
 
 
 def understood_locally(text):
     if re.fullmatch(rf"(?:make it|change to|quantity) {_PORTIONS}", text):
         return True
-    return bool(_SIMPLE_MEAL.fullmatch(text))
+    text = text.removesuffix(" please")
+    if _SIMPLE_MEAL.fullmatch(text):
+        return True
+    start = _SIMPLE_MEAL.match(text)
+    if not start:
+        return False
+    pos = start.end()
+    filters = constraints(text, {})
+    seen = set()
+    while pos < len(text):
+        clause = _CLAUSE.match(text, pos)
+        if not clause or clause.lastgroup in seen:
+            return False
+        key = clause.lastgroup
+        if key not in filters or (key == "exclude_allergens" and not filters[key]):
+            return False
+        seen.add(key)
+        pos = clause.end()
+    return bool(seen)
 
 
 async def respond(message, emit, *, client, local_only=False):
