@@ -2,6 +2,7 @@
 
 import csv
 import json
+import os
 import statistics
 import sys
 import time
@@ -112,8 +113,19 @@ def evaluate(case):
 
 if __name__ == "__main__":
     cases = json.loads(Path("twiggy_genie_v1/intents.json").read_text(encoding="utf8"))
-    with ThreadPoolExecutor(4) as pool:
-        rows = list(pool.map(evaluate, cases))
+    interval = float(os.getenv("EVAL_INTERVAL_SECONDS", "0"))
+    if interval > 0:
+        rows = []
+        for case in cases:
+            before = time.monotonic()
+            row = evaluate(case)
+            rows.append(row)
+            print("Completed", row[0], row[1], row[-1], flush=True)
+            if len(rows) < len(cases):
+                time.sleep(max(0, interval - (time.monotonic() - before)))
+    else:
+        with ThreadPoolExecutor(4) as pool:
+            rows = list(pool.map(evaluate, cases))
     for i, ok, v, n, t, r, source in rows:
         print(i, "PASS" if ok else "FAIL", v, n, round(t, 3), source, r)
     if len(sys.argv) > 2:

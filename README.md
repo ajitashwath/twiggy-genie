@@ -2,7 +2,7 @@
 
 **[Open Genie](https://twiggy-genie-self.vercel.app/)** · [API docs](https://twiggy-genie-self.vercel.app/docs) · [Health](https://twiggy-genie-self.vercel.app/health)
 
-**[Judging walkthrough](WALKTHROUGH.md)** · [Architecture](ARCHITECTURE.md) · [Live chat results](results/live-gemini.csv) · [MCP simulation](results/mcp-gemini.csv)
+**[Judging walkthrough](WALKTHROUGH.md)** · [Architecture](ARCHITECTURE.md) · [Live chat results](results/live-gemini-enabled.csv) · [MCP simulation](results/mcp-gemini-enabled.csv)
 
 The public demo runs on Vercel Hobby with Neon Free PostgreSQL. Use synthetic details only. The first request after inactivity may take longer while compute wakes up.
 
@@ -100,6 +100,14 @@ uv run python evaluate_mcp.py https://twiggy-genie-self.vercel.app
 ```
 
 An optional second argument specifies a CSV report path. The script exits with a nonzero status if any scenario fails.
+
+### Live results with Gemini 3.1 Flash-Lite enabled
+
+The [production chat run](results/live-gemini-enabled.csv) passed **35/40 (87.5%)** with **zero detected violations** and 3.50 tool calls per intent. Gemini interpreted 34 requests, five used deterministic fallback after a timeout or network error, and one went directly to a clarification. Mean time rose from 0.976 s to 2.954 s. All 40 pass/fail outcomes matched the baseline. The five misses were catalogue gaps in cases 5, 15, 20, 29 and 34. Estimated model cost is $0 on the free tier. Billing was not independently verified.
+
+A separate live check translated “A pair of those crispy lentil crepes, please” into two Mysore Masala Dosas for review. The [MCP checks](results/mcp-gemini-enabled.csv) passed **15/15** over 185 tool calls. The SDK smoke test passed all nine tool schema checks, authenticated ordering and cancellation.
+
+To reproduce the pacing, set `EVAL_INTERVAL_SECONDS=6.5` in the environment before running `evaluate.py` with the live URL. This runs sequentially with a minimum interval between starts. The reported latency excludes this wait. The default evaluator uses four workers. Model outputs, available quota and network conditions can vary.
 
 ### Gemini integration build · live fallback results
 
