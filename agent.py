@@ -19,7 +19,7 @@ from commerce import (
     restaurants,
     user,
 )
-from gemini import interpret, narrow
+from gemini import Intent, interpret, narrow
 
 
 def remember(state):
@@ -150,6 +150,32 @@ def constraints(t, previous):
     elif re.search("spicy|teekha|tikha", t) and "less spicy" not in t:
         opts.update(min_spice=4, max_spice=5)
     return opts
+
+
+# Match the complete utterance, never just a keyword. Unknown qualifiers,
+# substitutions and compound orders still need the structured interpreter.
+_PORTIONS = r"(?:[1-9]\d?|100|" + "|".join(words) + r")"
+_MENU_LABEL = "|".join(
+    re.escape(label)
+    for label in sorted(set(names) | set(cuisines), key=lambda x: -len(x))
+)
+_ALLERGEN = r"(?:peanuts?|dairy|soy|gluten|shellfish|eggs?|tree nuts?)"
+_SIMPLE_MEAL = re.compile(
+    rf"(?:(?:i want|get me|order|add|show|list) |(?:order|add|get me|show) {_PORTIONS} )?"
+    r"(?:a |an )?"
+    r"(?:(?:light|mild|spicy) )?"
+    r"(?:(?:veg|vegetarian|jain) )?"
+    rf"(?:(?:{_MENU_LABEL})s?(?: food)?|breakfast|lunch|dinner|dessert|food)"
+    rf"(?: for {_PORTIONS})?"
+    rf"(?:,? (?:(?:without|no|i am allergic to) {_ALLERGEN}|{_ALLERGEN} free))?"
+    r"(?: (?:under|within|below) ₹?[1-9]\d{0,4})?(?: please)?"
+)
+
+
+def understood_locally(text):
+    if re.fullmatch(rf"(?:make it|change to|quantity) {_PORTIONS}", text):
+        return True
+    return bool(_SIMPLE_MEAL.fullmatch(text))
 
 
 async def respond(message, emit, *, client, local_only=False):
@@ -321,9 +347,21 @@ async def respond(message, emit, *, client, local_only=False):
         return "What kind of food sounds good — spicy, light or sweet?"
     t = normalize_request(t)
     # Consent and order management are handled above, using only literal user text.
-    intent = await interpret(
-        message, emit, client=client, local_only=local_only or consent
-    )
+    if understood_locally(t):
+        await emit(
+            "interpreter",
+            {
+                "source": "rules",
+                "reason": "local_match",
+                "attempts": 0,
+                "elapsed_ms": 0,
+            },
+        )
+        intent = Intent(action="meal")
+    else:
+        intent = await interpret(
+            message, emit, client=client, local_only=local_only or consent
+        )
     if intent.action == "unsupported":
         return "I can only verify one dish at a time using the listed menu restrictions. What should I check first?"
     filters = narrow(

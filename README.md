@@ -2,7 +2,7 @@
 
 **[Open Genie](https://twiggy-genie-self.vercel.app/)** · [API docs](https://twiggy-genie-self.vercel.app/docs) · [Health](https://twiggy-genie-self.vercel.app/health)
 
-**[Judging walkthrough](WALKTHROUGH.md)** · [Architecture](ARCHITECTURE.md) · [Live chat results](results/live-pooled.csv) · [MCP simulation](results/mcp-pooled.csv)
+**[Judging walkthrough](WALKTHROUGH.md)** · [Architecture](ARCHITECTURE.md) · [Live chat results](results/live-routed.csv) · [MCP simulation](results/mcp-routed.csv)
 
 The public demo runs on Vercel Hobby with Neon Free PostgreSQL. Use synthetic details only. The first request after inactivity may take longer while compute wakes up.
 
@@ -27,7 +27,7 @@ Use a [Google AI Studio key](https://aistudio.google.com/api-keys) from a projec
 
 1. Store `GEMINI_API_KEY` as a server secret. For Vercel, select Production and redeploy. Locally or in Docker, also set `TWIGGY_MODEL=gemini-3.1-flash-lite`. Set `TWIGGY_MODEL=off` to disable it anywhere.
 2. With Gemini configured, the chat sharing checkbox defaults to on. Uncheck it for local rules or pass `local_only: true` in a chat request. Only the current message is sent as user content. Avoid personal information, as automatic screening is incomplete.
-3. Try “a pair of crispy lentil crepes, please”. Inspect the trace for **Gemini · request interpreted**. A configured key alone does not verify provider access. The stream reports an `interpreter` event with the source and a fallback reason when applicable.
+3. Try “a pair of crispy lentil crepes, please”. Inspect the trace for **Gemini · request interpreted**. A configured key alone does not verify provider access. The stream reports an `interpreter` event with the source and a fallback reason when applicable. A `local_match` means the entire request matched local rules before any provider call. For example, “I want prawn curry” uses the catalogue and the same profile checks directly.
 
 [Gemini](gemini.py) extracts typed food preferences. The planner retains explicit limits, applies profile rules and validates choices against the local catalogue. Checkout and order management stay in code. Missing credentials, timeouts, quota limits and malformed output trigger deterministic parsing. Run `uv run pytest -q` to test simulated provider responses without using quota.
 
@@ -101,22 +101,60 @@ uv run python evaluate_mcp.py https://twiggy-genie-self.vercel.app
 
 An optional second argument specifies a CSV report path. The script exits with a nonzero status if any scenario fails.
 
-### Gemini latency and reliability on production
+### Latest production results with local matching
 
-All five previous timeout or network fallbacks (15, 16, 19, 32 and 34) reached Gemini on the current deployment. Intent 3 reached the six-second model deadline and passed with local rules. Intent 4 took the direct clarification path. The same five catalogue requests missed their targets as in the original run. All runs had zero detected constraint violations.
+The [40 supplied intents](results/live-routed.csv) passed **35/40** with **zero detected constraint violations** and **zero timeout fallbacks**. The [15 simulated MCP scenarios](results/mcp-routed.csv) passed **15/15** over 185 tool calls. These scenarios approximate the brief. The private evaluator is unavailable.
+
+| Metric | [Prior deployment](results/live-pooled.csv) | [Local matching](results/live-routed.csv) |
+| --- | ---: | ---: |
+| Mean end-to-end time | 2.776 s | 1.111 s |
+| Median | 2.044 s | 1.025 s |
+| P95 (38th fastest) | 6.367 s | 1.832 s |
+| Slowest observed | 7.318 s | 4.859 s |
+| Gemini attempts including backups | 52 | 4 |
+| Timeout or network fallbacks | 1 | 0 |
+| Mean commerce tool calls | 3.50 | 3.50 |
+| Estimated model cost on free tier | $0 | $0 |
+
+Intent 3 previously waited six seconds for Gemini. The entire request “I want prawn curry” now matches local rules and the scenario finished in 1.013 seconds, including profile checks and verification reads. Across the suite, 36 requests matched the local grammar, one went directly to clarification, and three used Gemini (one needed a backup). The four-second deadline applies to interpretation only. Tool execution, delivery of the response and evaluation reads add time.
+
+These measurements use 6.5-second minimum start spacing. The 40 profiles and requests include only 13 distinct phrasings, so the 92% reduction in API attempts may differ for more varied traffic. The router reads no intent IDs or expected outcomes. It caches no results. Attempts count outbound requests, including cancelled work. Billing was not queried. Cases 5, 15, 20, 29 and 34 still lack the requested dish in the target city. All five separate alternative checks passed and are excluded from task success.
+
+To reproduce on PowerShell, run
+
+```powershell
+$env:PYTHONUTF8='1'
+$env:EVAL_INTERVAL_SECONDS='6.5'
+$base='https://twiggy-genie-self.vercel.app'
+uv run python evaluate.py $base results/chat-rerun.csv
+uv run python evaluate_mcp.py $base results/mcp-rerun.csv
+uv run python check_submission.py $base
+uv run python check_alternatives.py $base
+```
+
+### Submission checks
+
+- MCP Inspector CLI 1.0.9 used an evaluation bearer token over Streamable HTTP, listed the eight required tools plus `order_history` with input and output schemas, and called `view_cart`. The SDK smoke test verified simulated checkout, cancellation and replay rejection.
+- Production checks passed for account creation and login, profile persistence, shared-cart consent isolation, reorder, Hinglish edits and meal suggestions. A separate check used Gemini for “a pair of those crispy lentil crepes” and local rules for “make it one”. Both turns produced previews without placing an order.
+- All 50 local tests passed, including lifecycle, expiry, double submission, dietary filters, budget confirmation and provider failure tests. The supplied catalogue contains 120 restaurants across six cities and 3,000 dishes.
+- GitHub reports the repository is public and was created on 21 December 2026. The supplied brief does not include the unlock timestamp for comparison.
+
+### Earlier Gemini latency experiments
+
+All five previous timeout or network fallbacks (15, 16, 19, 32 and 34) reached Gemini on the pooled build. Intent 3 reached the six-second model deadline and passed with local rules. Intent 4 took the direct clarification path. The same five catalogue requests missed their targets as in the original run. All runs had zero detected constraint violations.
 
 | Build and chat report | Passed | Gemini replies | Timeout or network fallbacks | Mean | Median | P95 | Max | MCP |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | [Previous production](results/live-gemini-enabled.csv) | 35/40 | 34 | 5 | 2.954 s | 2.271 s | 5.969 s | 6.672 s | [15/15](results/mcp-gemini-enabled.csv) |
 | [Sequential retry](results/live-latency.csv) | 35/40 | 38 | 1 | 2.634 s | 2.071 s | 4.504 s | 12.152 s | [15/15](results/mcp-latency.csv) |
 | [Overlapping requests](results/live-bounded.csv) | 34/40 | 37 | 0 | 2.821 s | 2.294 s | 6.260 s | 6.988 s | [15/15](results/mcp-bounded.csv) |
-| [Current production](results/live-pooled.csv) | 35/40 | 38 | 1 | 2.776 s | 2.043 s | 6.367 s | 7.318 s | [15/15](results/mcp-pooled.csv) |
+| [Pooled connections](results/live-pooled.csv) | 35/40 | 38 | 1 | 2.776 s | 2.043 s | 6.367 s | 7.318 s | [15/15](results/mcp-pooled.csv) |
 
-The current build cut mean end-to-end time by 6% and median time by 10%. The 95th percentile and maximum increased. P95 uses the 38th fastest time out of 40. Each run used the same 6.5-second minimum interval between starts. These single runs include network and tool time and can vary with provider load. Only the newer builds recorded interpreter time separately, so a Gemini-only speedup cannot be inferred.
+The pooled build cut mean end-to-end time by 6% and median time by 10%. The 95th percentile and maximum increased. P95 uses the 38th fastest time out of 40. Each run used the same 6.5-second minimum interval between starts. These single runs include network and tool time and can vary with provider load. Only the newer builds recorded interpreter time separately, so a Gemini-only speedup cannot be inferred.
 
-The current run averaged 1.687 seconds inside the interpreter across 39 eligible requests, with 52 outbound attempts including 13 backups. The average was 3.50 commerce tool calls per intent. Estimated model cost is $0 on the free tier, subject to quota and project billing settings. The SDK smoke test and 40 local tests passed.
+The pooled run averaged 1.687 seconds inside the interpreter across 39 eligible requests, with 52 outbound attempts including 13 backups. The average was 3.50 commerce tool calls per intent. Estimated model cost is $0 on the free tier, subject to quota and project billing settings. The SDK smoke test and 40 local tests passed.
 
-We dropped sequential retries after a 12.152-second wait. The current [interpreter](gemini.py) shares connections and permits one backup after two seconds within a single six-second deadline. It never retries commerce actions. The intermediate overlapping build inferred North Indian cuisine for a Jain lunch and missed intent 2. The planner now ignores that inferred filter on generic meals and the request passed. See [architecture](ARCHITECTURE.md) for retry limits and validation.
+We dropped sequential retries after a 12.152-second wait. The pooled version shared connections and permitted one backup after two seconds within a single six-second deadline. It never retries commerce actions. The intermediate overlapping build inferred North Indian cuisine for a Jain lunch and missed intent 2. The planner now ignores that inferred filter on generic meals and the request passed. See [architecture](ARCHITECTURE.md) for retry limits and validation.
 
 ### Earlier live results with Gemini 3.1 Flash-Lite enabled
 

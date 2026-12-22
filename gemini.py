@@ -62,8 +62,8 @@ unrelated, ambiguous or approval-only messages. Output JSON only."""
 # Bound each worker's exposure to provider failures. The project quota remains
 # authoritative across serverless instances.
 _retry_after = 0.0
-BACKUP_DELAY = 2.0
-DEADLINE = 6
+BACKUP_DELAY = 2.2
+DEADLINE = 4
 TRANSIENT = (
     httpx.ReadTimeout,
     httpx.ConnectTimeout,

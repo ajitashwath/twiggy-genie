@@ -347,12 +347,12 @@ def test_gemini_translation(client, provider):
 )
 def test_provider_fallback(client, provider, reply, reason):
     calls = provider(reply)
-    assert route(chat(client, "Dosa under 350"))["reason"] == reason
+    assert route(chat(client, "Craving a dosa under 350"))["reason"] == reason
     assert client.get("/api/cart").json()["items"]
     assert not client.get("/api/orders").json()
     assert len(calls) == (2 if reply in ("timeout", 503) else 1)
     if reply == 429:
-        assert route(chat(client, "make it two"))["reason"] == "cooldown"
+        assert route(chat(client, "double that serving"))["reason"] == "cooldown"
         assert len(calls) == 1
 
 
@@ -378,7 +378,7 @@ def test_gemini_limits(client, provider):
 def test_private_requests(client, provider):
     calls = provider({"action": "meal"})
     assert route(chat(client, "Dosa for demo@example.org"))["reason"] == "privacy"
-    r = client.post("/api/chat", json={"message": "dosa", "local_only": True})
+    r = client.post("/api/chat", json={"message": "craving dosa", "local_only": True})
     assert route([json.loads(x) for x in r.text.splitlines()])["reason"] == "local_only"
     assert not calls
 
@@ -418,7 +418,7 @@ def test_slow_interpretation(client, provider, monkeypatch, stall_both):
         return await fast(self, *args, **kwargs)
 
     monkeypatch.setattr(httpx.AsyncClient, "post", slow)
-    events = chat(client, "Dosa under 350")
+    events = chat(client, "Craving a dosa under 350")
     info = route(events)
     assert info["attempts"] == 2 and info["retry_reason"] == "slow_response"
     assert info["source"] == ("rules" if stall_both else "gemini")
@@ -430,7 +430,7 @@ def test_slow_interpretation(client, provider, monkeypatch, stall_both):
 def test_no_invented_regional_filter(client, provider):
     login(client, city="Mumbai", diet="jain")
     provider({"action": "meal", "preference": "light", "cuisine": "North Indian"})
-    events = chat(client, "get me a light jain lunch")
+    events = chat(client, "I feel like a light jain lunch")
     assert any(e["event"] == "preview" for e in events)
     assert not client.get("/api/orders").json()
 
@@ -447,6 +447,43 @@ def test_transient_503(client, provider, monkeypatch):
         return await fast(self, url, **kwargs)
 
     monkeypatch.setattr(httpx.AsyncClient, "post", transient)
-    info = route(chat(client, "Dosa under 350"))
+    info = route(chat(client, "Craving a dosa under 350"))
     assert info["source"] == "gemini" and info["retry_reason"] == "http_503"
     assert len(calls) == 2
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "I want prawn curry",
+        "Order two dosas",
+        "make it two",
+        "jain food, gluten free",
+        "a vegetarian dinner without dairy under 350",
+    ],
+)
+def test_complete_local_request(client, provider, message):
+    calls = provider({"action": "meal", "dish": "chicken"})
+    login(client, diet="veg", allergens=["dairy", "shellfish"])
+    events = chat(client, message)
+    assert route(events)["reason"] == "local_match" and not calls
+    for item in client.get("/api/cart").json()["items"]:
+        assert item["veg_type"] == "veg"
+        assert not set(item["allergens"]) & {"dairy", "shellfish"}
+    assert not client.get("/api/orders").json()
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "dosa but make it nutless",
+        "a pair of dosas",
+        "rice and a dosa",
+        "chicken except on Fridays",
+        "dosa with no sesame oil",
+    ],
+)
+def test_unknown_modifiers_are_not_simple(message):
+    from agent import understood_locally
+
+    assert not understood_locally(message)
