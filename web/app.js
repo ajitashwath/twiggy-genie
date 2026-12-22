@@ -1,9 +1,16 @@
 const $=s=>document.querySelector(s)
 const paths={pin:'M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0 M15 10a3 3 0 1 1-6 0 3 3 0 1 1 6 0',clock:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M12 6v6l4 2',user:'M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M4 21a8 7 0 0 1 16 0',plus:'M5 12h14M12 5v14',bag:'M4 7h16l1 14H3Z M8 10V6a4 4 0 0 1 8 0v4',mic:'M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0Z M5 10v1a7 7 0 0 0 14 0v-1M12 18v4',arrow:'M12 20V4m-7 7 7-7 7 7',shield:'M12 2 3 6v5q0 8 9 11 9-3 9-11V6Z M8 12l3 3 5-6',leaf:'M4 20 15 9M6 18Q-3 5 21 3Q22 24 6 18',edit:'M3 7h5m4 0h9M3 17h10m4 0h4M8 4v6h4V4ZM13 14v6h4v-6Z'}
+Object.assign(paths,{
+ down:'m6 9 6 6 6-6', close:'M6 6l12 12M6 18 18 6',
+ shuffle:'M3 6h2c6 0 7 12 13 12h3m-3-3 3 3-3 3M3 18h2c2 0 3-1 5-4m4-5q2-3 4-3h3m-3-3 3 3-3 3',
+ edit:'M3 7h4m4 0h10M3 17h10m4 0h4M7 7a2 2 0 1 1 4 0 2 2 0 1 1-4 0M13 17a2 2 0 1 1 4 0 2 2 0 1 1-4 0',
+ wallet:'M4 6l13-3v4M5 7h15a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2M21 12h-5a1.5 1.5 0 0 0 0 3h5'
+})
 const icon=k=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[k]+'"/></svg>'
 document.querySelectorAll('[data-icon]').forEach(i=>i.innerHTML=icon(i.dataset.icon))
 let token=localStorage.token,p,busy=false,voice=false,lastOrders={},cartData
-const feed=$('#feed'),modal=$('#modal'),dialog=$('dialog'),welcome=$('#welcome'),msg=$('#message')
+const feed=$('#feed'),modal=$('#modal'),dialog=$('dialog'),msg=$('#message')
+const homeHint=msg.placeholder
 function node(parent,cls,txt='',tag='div'){
  const el=document.createElement(tag);el.className=cls;el.textContent=txt;parent.append(el);return el
 }
@@ -15,7 +22,7 @@ async function api(url,data,method,stream=false){
  if(!r.ok){
   if(r.status===401&&token&&!url.startsWith('login')){localStorage.clear();location.reload()}
   const err=(await r.json()).detail
-  throw Error(typeof err==='string'?err:err?.[0]?.msg||'Please check your details')
+  throw Error(typeof err==='string'?err.replace(/^Error executing tool [a-z_]+: /,''):err?.[0]?.msg||'Please check your details')
  }
  return stream?r:r.json()
 }
@@ -26,8 +33,22 @@ async function read(r,fn){
   for(const line of lines)if(line&&line[0]!==':')fn(JSON.parse(line.replace(/^data: /,'')))
  }
 }
+const wide=matchMedia('(min-width:1100px)')
+function displayCart(open){
+ const panel=$('#basket')
+ panel.hidden=$('#scrim').hidden=!open
+ document.body.classList.toggle('cart-open',open)
+ $('#mobileCart').setAttribute('aria-expanded',String(open))
+ const overlay=open&&!(wide.matches&&document.body.classList.contains('talking'))
+ $('#chat').inert=$('header').inert=overlay
+ if(overlay)$('#closeCart').focus()
+}
+function hideCart(){
+ displayCart(false)
+ $('#mobileCart').focus()
+}
 function post(cls,txt){
- welcome.hidden=true
+ document.body.classList.add('talking')
  const e=node(feed,cls,txt)
  feed.scrollTop=feed.scrollHeight
  return e
@@ -35,9 +56,11 @@ function post(cls,txt){
 async function cart(){
  const c=cartData=await api('cart'),box=$('#cart')
  $('#count').textContent=$('#mobileCount').textContent=c.items.reduce((n,i)=>n+i.quantity,0)
+ $('#mobileCount').classList.toggle('zero',!c.items.length)
+ $('#mobileCart').setAttribute('aria-label','Your cart, '+$('#mobileCount').textContent+($('#mobileCount').textContent==='1'?' item':' items'))
  box.replaceChildren()
  if(!c.items.length){
-  box.innerHTML='<div id="empty"><svg><use href="/art.svg#bag"/></svg><b>Your cart is empty</b><p>Tell Genie what you’re craving to add your first dish.</p></div>'
+  box.innerHTML='<div id="empty"><i>'+icon("bag")+'</i><b>Your cart is empty</b><p>Tell Genie what you’re craving to add your first dish.</p></div>'
   return
  }
  node(box,'',c.restaurant,'b')
@@ -48,9 +71,16 @@ async function cart(){
   const row=node(line,'row'),qty=node(row,'qty')
   const change=async n=>{
    if(busy)return
-   try{await api('tools/add_to_cart',{dish_id:i.id,mode:'set',quantity:i.quantity+n});await cart();if(cartData.items.length)ask('Preview');else post('notice','Cart cleared.')}catch(e){post('notice',e.message)}
+   try{await api('tools/add_to_cart',{dish_id:i.id,mode:'set',quantity:i.quantity+n});await cart();if(cartData.items.length)ask('Preview');else post('notice','Cart cleared.')}catch(e){
+    const warning=$('#cart .error')||node(box,'error')
+    warning.setAttribute('role','alert')
+    warning.textContent=e.message
+    warning.scrollIntoView({block:'nearest'})
+   }
   }
-  button(qty,'−',()=>change(-1));node(qty,'',i.quantity);button(qty,'+',()=>change(1))
+  button(qty,'−',()=>change(-1)).setAttribute('aria-label','Decrease '+i.name)
+  node(qty,'',i.quantity,'span')
+  button(qty,'+',()=>change(1)).setAttribute('aria-label','Increase '+i.name)
   node(row,'','₹'+i.price*i.quantity,'b')
  }
  node(box,'',c.address+', '+c.city+' · '+c.eta_minutes+' min','small')
@@ -63,36 +93,49 @@ async function cart(){
 }
 async function ask(text){
  if(!text.trim()||busy)return
- busy=true;$('#send').disabled=true;msg.value='';$('aside').classList.remove('open')
+ busy=true;$('#send').disabled=true;msg.value='';msg.style.height=''
+ if(!wide.matches || !document.body.classList.contains('talking'))displayCart(false)
+ $('#newChat').disabled=true
  document.querySelectorAll('.actions,.choice').forEach(x=>x.remove())
  post('bubble mine',text)
- let reply,preview=false,alternative=false
+ msg.placeholder='Ask for an edit or a different dish…'
+ let reply,preview=null,alternative=false,tools
+ const pending=post('trace pending','Finding the best match…')
  try{
   await read(await api('chat',{message:text,local_only:!$('#gemini').checked},'POST',true),({event,data})=>{
-   if(event==='interpreter'&&$('#gemini').checked)post('trace',data.source==='gemini'?'Gemini · request interpreted':'Local rules · '+data.reason.replaceAll('_',' '))
+   if(event==='interpreter'&&$('#gemini').checked&&data.reason!=='local_match')post('trace',data.source==='gemini'?'Gemini interpreted your request':'Using local rules · '+data.reason.replaceAll('_',' '))
    if(event==='tool'){
-    const trace=post('trace','↳  '+data.name.replaceAll('_',' '))
+    tools??=post('toolList','')
+    const trace=button(tools,data.name.replaceAll('_',' '),null,'trace')
+    trace.setAttribute('aria-expanded','false')
     const detail=node(trace,'',JSON.stringify(data.args,null,2),'small');detail.hidden=true
-    trace.onclick=()=>detail.hidden=!detail.hidden
+    trace.onclick=()=>{
+     detail.hidden=!detail.hidden
+     trace.setAttribute('aria-expanded',String(!detail.hidden))
+    }
    }
-   if(event==='preview')preview=true
+   if(event==='preview')preview=data
    if(event==='alternative')alternative=true
    if(event==='options')data.forEach((d,i)=>button(feed,(i+1)+'. '+d.quantity+' × '+d.name+' · ₹'+d.price*d.quantity+' · '+d.eta_minutes+' min · '+d.restaurant,()=>ask('Option '+(i+1)),'choice'))
-   if(event==='text'){reply??=post('bubble','');reply.textContent+=data}
+   if(event==='text'){pending.remove();reply??=post('bubble','');reply.textContent+=data}
+   else feed.append(pending)
    feed.scrollTop=feed.scrollHeight
   })
   if(alternative||preview||reply?.textContent.includes('yes again')){
    const a=post('actions','')
-   button(a,alternative?'Add alternative for review':preview?'Yes, continue':'Yes, approve total',()=>ask('Yes'),'primary')
+   const label=alternative?'Add alternative for review':!preview?'Confirm total and place order':preview.requires_second_confirmation?'Continue to second approval':'Place order · ₹'+preview.total
+   button(a,label,()=>ask('Yes'),'primary')
    button(a,'No thanks',()=>ask('No'))
   }
   if(voice&&reply&&window.speechSynthesis){const speech=new SpeechSynthesisUtterance(reply.textContent);speech.lang='en-IN';speechSynthesis.speak(speech)}
   await cart()
+  if(!cartData.items.length)displayCart(false)
+  else if(wide.matches&&preview)displayCart(true)
  }catch(e){post('notice',e.message)}
- finally{busy=false;voice=false;$('#send').disabled=false;feed.scrollTop=feed.scrollHeight}
+ finally{pending.remove();busy=false;voice=false;$('#newChat').disabled=false;$('#send').disabled=false;feed.scrollTop=feed.scrollHeight}
 }
 function show(title){
- modal.replaceChildren();node(modal,'',title,'h2')
+ modal.replaceChildren();node(modal,'',title,'h2').id='modalTitle'
  if(!dialog.open)dialog.showModal()
 }
 function shareCart(){
@@ -195,7 +238,7 @@ async function listen(){
   try{
    await read(await api('events',null,'GET',true),({orders,cart:updated})=>{
     if(JSON.stringify(updated)!==JSON.stringify(cartData)){
-     if(!busy&&cartData&&updated.total>cartData.total){
+     if(!busy&&cartData&&updated.items.length&&JSON.stringify(updated.items)!==JSON.stringify(cartData.items)){
       document.querySelectorAll('.actions,.choice').forEach(x=>x.remove())
       post('notice','Cart updated. Review the new total before ordering.')
      }
@@ -218,24 +261,42 @@ async function init(){
  $('#gemini').onchange=()=>{localStorage.gemini=$('#gemini').checked?'on':'off'}
  $('#city').textContent=p.city
  $('#accountName').textContent=localStorage.email?'Profile':'Guest'
- for(const [k,label] of [['leaf',{veg:'Vegetarian',jain:'Jain',eggetarian:'Eggetarian',nonveg:'Non-veg'}[p.diet]],['','₹'+p.budget+' budget'],...(p.allergens.length?[['shield','Avoid '+p.allergens.join(', ')]]:[]),['edit','Preferences']]){
+ for(const [k,label] of [['leaf',{veg:'Vegetarian',jain:'Jain',eggetarian:'Eggetarian',nonveg:'Non-veg'}[p.diet]],['wallet','₹'+p.budget],...(p.allergens.length?[['shield','Avoid '+p.allergens.join(', ')]]:[]),['edit','Preferences']]){
   const btn=button($('#prefs'),label,profile)
+  btn.type='button';btn.setAttribute('aria-label',label+', edit preferences')
   if(k)btn.insertAdjacentHTML('afterbegin',icon(k))
  }
  $('#profileBtn').onclick=$('#locationBtn').onclick=profile
  $('#historyBtn').onclick=history
  $('#close').onclick=()=>dialog.close()
- $('#mobileCart').onclick=()=>{$('aside').classList.add('open');cart()}
- $('#closeCart').onclick=()=>$('aside').classList.remove('open')
- $('#newChat').onclick=async()=>{if(busy)return;await api('chat',{message:'No'}).then(r=>r.text());feed.replaceChildren(welcome);welcome.hidden=false;msg.focus()}
+ $('#mobileCart').onclick=()=>{displayCart($('#basket').hidden);cart()}
+ $('#closeCart').onclick=$('#scrim').onclick=hideCart
+ wide.onchange=()=>displayCart(!$('#basket').hidden)
+ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!dialog.open&&!$('#basket').hidden)hideCart()})
+ $('#newChat').onclick=async()=>{
+  if(busy)return
+  busy=true
+  try{
+   const r=await api('chat',{message:'No'},'POST',true)
+   await r.text()
+   feed.replaceChildren()
+   document.body.classList.remove('talking')
+   displayCart(false)
+   msg.value='';msg.style.height='';msg.placeholder=homeHint;msg.focus()
+  }catch(e){post('notice',e.message)}
+  finally{busy=false}
+ }
+ msg.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();ask(msg.value)}}
+ msg.oninput=()=>{msg.style.height='auto';msg.style.height=msg.scrollHeight+'px'}
  $('#composer').onsubmit=e=>{e.preventDefault();ask(msg.value)}
  document.querySelectorAll('[data-prompt]').forEach(b=>b.onclick=()=>ask(b.dataset.prompt))
  $('#mic').onclick=()=>{
   const Speech=window.SpeechRecognition||window.webkitSpeechRecognition
   if(!Speech)return post('notice','Speech recognition is unavailable in this browser.')
   const s=new Speech();s.lang='en-IN'
+  const hint=msg.placeholder
   s.onstart=()=>msg.placeholder='Listening…'
-  s.onend=()=>msg.placeholder='Tell Genie what you’d like to eat…'
+  s.onend=()=>msg.placeholder=hint
   s.onresult=e=>{voice=true;ask(e.results[0][0].transcript)}
   s.onerror=()=>post('notice','Couldn’t hear you. Check microphone access or type your request.')
   s.start()

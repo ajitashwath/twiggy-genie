@@ -17,7 +17,7 @@ uv sync --frozen
 uv run uvicorn main:app --host 127.0.0.1 --port 8000
 ```
 
-Open [Genie](http://127.0.0.1:8000/). The first visit creates a guest with a vegetarian Bengaluru profile and ₹500 default budget. Select **Guest → Log in or sign up** to create a persistent account. Preferences include address, optional coordinates, city, diet, allergens and budget. Changing preferences clears the cart. Enter coordinates to calculate travel from a particular address. Otherwise the city centre is used.
+Open [Genie](http://127.0.0.1:8000/). The first visit creates a guest with a vegetarian Bengaluru profile and ₹500 default budget. Select the profile icon and **Log in or sign up** to create a persistent account. Preferences include address, optional coordinates, city, diet, allergens and budget. Changing preferences clears the cart. Enter coordinates to calculate travel from a particular address. Otherwise the city centre is used.
 
 Try “order something spicy under ₹300 that arrives in 30 minutes, no peanuts, I'm vegetarian”. Inspect a tool call by clicking its name. Try “make it two”, “swap the paneer for something less spicy” after adding paneer, or “my usual” after an order. Reply **yes** only after reviewing the preview. The cart and order updates use server-sent events. The microphone uses browser speech recognition and reads the response aloud where supported. Limited Hinglish includes “ek dosa”, “teekha”, “kam teekha” and “haan”.
 
@@ -31,9 +31,11 @@ Use a [Google AI Studio key](https://aistudio.google.com/api-keys) from a projec
 
 [Gemini](gemini.py) extracts typed food preferences. The planner retains explicit limits, applies profile rules and validates choices against the local catalogue. Checkout and order management stay in code. Missing credentials, timeouts, quota limits and malformed output trigger deterministic parsing. Run `uv run pytest -q` to test simulated provider responses without using quota.
 
+The quick-pick photos are AI-generated illustrations of meal categories. Prices and times on the cards are search criteria. The preview shows the actual catalogue match. DM Sans and DM Serif Display are bundled under their respective [font](web/dm-OFL.txt) [licenses](web/serif-OFL.txt).
+
 ## Try the live features
 
-- **Meal suggestions.** Select **What’s good right now?** to see up to four compatible choices ranked for the current meal period in India. Choose a numbered option to see the full preview. Suggestions expire after five minutes.
+- **Meal suggestions.** Select **Surprise me** to see up to four compatible choices ranked for the current meal period in India. Choose a numbered option to see the full preview. Suggestions expire after five minutes.
 - **Hinglish.** Try “Mujhe do teekhe dosa dikhao, 800 ke andar, moongfali nahi”, then “pehla” and “isko ek kar do”. “Haan ji” confirms the current preview. This is a limited phrase vocabulary.
 - **Group orders.** Start a cart and select **Invite friends → Create invitation link**. Anyone with the link can add eligible dishes from that restaurant for 30 minutes. Set both profiles before adding items. Only the host can place the order. **Stop sharing** revokes the invitation.
 - **Voice.** Use the microphone on a browser with Web Speech recognition and synthesis enabled. Browser support and microphone permission vary. Recognition may send audio to the browser provider.

@@ -1,40 +1,59 @@
 <!doctype html>
-<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Twiggy Genie</title><link rel="stylesheet" href="/style.css"></head>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#faf9f6">
+<title>Twiggy Genie · Food ordering assistant</title>
+<link rel="icon" href="/art.svg" type="image/svg+xml">
+<link rel="preload" href="/dm.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="preload" href="/picks.webp" as="image">
+<link rel="stylesheet" href="/style.css">
+</head>
 <body>
 <header><div class="bar">
-<strong><svg><use href="/art.svg#genie"/></svg>Twiggy<span>Genie</span></strong>
-<button id="locationBtn"><i data-icon="pin"></i><span id="city">Bengaluru</span>⌄</button>
+<div class="brand"><img src="/art.svg" alt="" width="44" height="44">Twiggy<span>Genie</span></div>
+<button id="locationBtn" aria-label="Change delivery location"><i data-icon="pin"></i><span id="city">Bengaluru</span><i data-icon="down"></i></button>
 <div class="space"></div>
-<button id="historyBtn"><i data-icon="clock"></i> Orders</button>
-<button id="profileBtn"><i data-icon="user"></i><span id="accountName">Guest</span>⌄</button>
-<button id="mobileCart"><i data-icon="bag"></i><b id="mobileCount">0</b></button>
+<button id="historyBtn" aria-label="Orders"><i data-icon="clock"></i><span>Orders</span></button>
+<button id="mobileCart" aria-label="Your cart" aria-controls="basket" aria-expanded="false"><i data-icon="bag"></i><span>Cart</span><b id="mobileCount">0</b></button>
+<button id="profileBtn" aria-label="Profile and sign in" title="Profile and sign in"><i data-icon="user"></i><span id="accountName">Guest</span><i data-icon="down"></i></button>
 </div></header>
 <main>
-<section id="chat">
-<div class="toolbar"><span class="dot"></span> Genie online <div class="space"></div><button id="newChat"><i data-icon="plus"></i> New chat</button></div>
-<div id="feed" aria-live="polite">
+<section id="chat" aria-label="Genie chat">
+<div class="toolbar"><span class="dot"></span>Genie online<div class="space"></div><button id="newChat"><i data-icon="plus"></i>New chat</button></div>
 <div id="welcome">
-<svg class="mascot"><use href="/art.svg#genie"/></svg>
-<h1>What are you craving?</h1>
-<p>I’m Genie, your food ordering assistant.</p>
-<div id="ideas">
-<button data-prompt="Order something spicy under ₹300"><svg><use href="/art.svg#noodles"/></svg>Something spicy<small>Under ₹300</small></button>
-<button data-prompt="Find me a dosa in 30 minutes"><svg><use href="/art.svg#dosa"/></svg>A quick dosa<small>Within 30 min</small></button>
-<button data-prompt="Order a dessert under ₹200"><svg><use href="/art.svg#sweet"/></svg>Something sweet<small>Under ₹200</small></button>
+<h1>What are you <em>craving?</em></h1>
+<p>Tell Genie what you feel like eating, your budget, or how soon you need it.</p>
 </div>
-<button id="mealPicks" data-prompt="Show suggestions for right now">What’s good right now?</button>
-</div>
-</div>
+<div id="feed" role="log" aria-live="polite" aria-label="Conversation"></div>
 <div class="bottom">
-<div id="prefs"></div>
-<form id="composer"><input id="message" maxlength="1500" autocomplete="off" aria-label="Message Genie" placeholder="Tell Genie what you’d like to eat…" required><button type="button" id="mic" title="Voice order" aria-label="Voice order"><i data-icon="mic"></i></button><button id="send" title="Send" aria-label="Send"><i data-icon="arrow"></i></button></form>
-<small><label id="aiMode" hidden><input type="checkbox" id="gemini"> Share food requests with Google Gemini · </label>Genie will always ask before placing an order.</small>
+<form id="composer">
+<textarea id="message" maxlength="1500" rows="2" autocomplete="off" aria-label="Message Genie" placeholder="Try “Something spicy under ₹300, delivered in 30 minutes”" required></textarea>
+<div class="controls">
+<div id="prefs"></div><div class="space"></div>
+<button type="button" id="mic" title="Voice order" aria-label="Voice order"><i data-icon="mic"></i></button>
+<button id="send" title="Send" aria-label="Send"><i data-icon="arrow"></i></button>
+</div>
+</form>
+</div>
+<section id="starters" aria-label="Ordering ideas">
+<div class="row"><h2>Quick picks</h2><button id="mealPicks" data-prompt="Show suggestions for right now"><i data-icon="shuffle"></i>Surprise me</button></div>
+<div id="ideas">
+<button data-prompt="Order something spicy under ₹300"><span>Something spicy</span><small>Under ₹300</small></button>
+<button data-prompt="Find me a dosa in 30 minutes"><span>A quick dosa</span><small>Within 30 min</small></button>
+<button data-prompt="Suggest a light lunch"><span>Light &amp; fresh</span><small>Explore lighter meals</small></button>
+<button data-prompt="Order a dessert under ₹200"><span>Sweet cravings</span><small>Under ₹200</small></button>
 </div>
 </section>
-<aside><h2><i data-icon="bag"></i> Your cart <b id="count">0</b><button id="closeCart">×</button></h2>
+<footer><span><i data-icon="shield"></i>You’ll always review before ordering</span><label id="aiMode" hidden><input type="checkbox" id="gemini">Share requests with Gemini</label></footer>
+</section>
+<button id="scrim" aria-label="Dismiss cart" tabindex="-1" hidden></button>
+<aside id="basket" aria-labelledby="cartTitle" hidden>
+<div class="row"><h2 id="cartTitle">Your cart <b id="count">0</b></h2><button id="closeCart" aria-label="Close cart"><i data-icon="close"></i></button></div>
 <div id="cart"></div>
 <div class="guard"><i data-icon="shield"></i><div><b>Preference checks on</b><small>Every dish is checked against your diet and listed allergens.</small></div></div>
 </aside>
 </main>
-<dialog><button id="close" aria-label="Close">×</button><div id="modal"></div></dialog>
+<dialog aria-labelledby="modalTitle"><button id="close" aria-label="Close"><i data-icon="close"></i></button><div id="modal"></div></dialog>
 <script src="/app.js"></script></body></html>
