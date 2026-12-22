@@ -152,7 +152,7 @@ def constraints(t, previous):
     return opts
 
 
-async def respond(message, emit, *, local_only=False):
+async def respond(message, emit, *, client, local_only=False):
     async def call(name, **kwargs):
         await emit(
             "tool",
@@ -321,7 +321,9 @@ async def respond(message, emit, *, local_only=False):
         return "What kind of food sounds good — spicy, light or sweet?"
     t = normalize_request(t)
     # Consent and order management are handled above, using only literal user text.
-    intent = await interpret(message, emit, local_only=local_only or consent)
+    intent = await interpret(
+        message, emit, client=client, local_only=local_only or consent
+    )
     if intent.action == "unsupported":
         return "I can only verify one dish at a time using the listed menu restrictions. What should I check first?"
     filters = narrow(
@@ -448,7 +450,9 @@ async def respond(message, emit, *, local_only=False):
         if hint in names:
             dish = hint
         elif intent.cuisine:
-            cuisine = intent.cuisine
+            # Diet or meal time alone cannot imply a regional cuisine.
+            if not re.search(r"\b(?:breakfast|lunch|dinner|snack|meal)\b", query):
+                cuisine = intent.cuisine
         elif hint or intent.action == "clarify":
             remember({"pending": True, "n": n, "filters": filters})
             return "Which dish or cuisine would you like me to look for?"
@@ -654,7 +658,7 @@ async def respond(message, emit, *, local_only=False):
     return await preview()
 
 
-async def stream(message, *, local_only=False):
+async def stream(message, *, client, local_only=False):
     queue = asyncio.Queue()
 
     async def emit(event, data):
@@ -662,7 +666,7 @@ async def stream(message, *, local_only=False):
 
     async def run():
         try:
-            reply = await respond(message, emit, local_only=local_only)
+            reply = await respond(message, emit, client=client, local_only=local_only)
         except ToolError as e:
             reply = str(e).split(": ", 1)[-1]
         except Exception:

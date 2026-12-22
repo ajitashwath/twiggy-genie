@@ -8,6 +8,7 @@ import time
 from collections import deque
 from contextlib import asynccontextmanager
 
+import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -41,7 +42,15 @@ remote = mcp.streamable_http_app()
 @asynccontextmanager
 async def lifespan(app):
     init()
-    async with mcp.session_manager.run():
+    async with (
+        mcp.session_manager.run(),
+        httpx.AsyncClient(
+            limits=httpx.Limits(
+                max_connections=32, max_keepalive_connections=12, keepalive_expiry=45
+            )
+        ) as client,
+    ):
+        app.state.gemini_client = client
         yield
 
 
@@ -370,7 +379,9 @@ locks = [asyncio.Lock() for _ in range(128)]
 async def chat(body: Message):
     async def generate():
         async with locks[user.get() % len(locks)]:
-            async for event in stream(body.message, local_only=body.local_only):
+            async for event in stream(
+                body.message, local_only=body.local_only, client=app.state.gemini_client
+            ):
                 yield event
 
     return StreamingResponse(

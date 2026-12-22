@@ -2,7 +2,7 @@
 
 **[Open Genie](https://twiggy-genie-self.vercel.app/)** · [API docs](https://twiggy-genie-self.vercel.app/docs) · [Health](https://twiggy-genie-self.vercel.app/health)
 
-**[Judging walkthrough](WALKTHROUGH.md)** · [Architecture](ARCHITECTURE.md) · [Live chat results](results/live-gemini-enabled.csv) · [MCP simulation](results/mcp-gemini-enabled.csv)
+**[Judging walkthrough](WALKTHROUGH.md)** · [Architecture](ARCHITECTURE.md) · [Live chat results](results/live-pooled.csv) · [MCP simulation](results/mcp-pooled.csv)
 
 The public demo runs on Vercel Hobby with Neon Free PostgreSQL. Use synthetic details only. The first request after inactivity may take longer while compute wakes up.
 
@@ -101,7 +101,24 @@ uv run python evaluate_mcp.py https://twiggy-genie-self.vercel.app
 
 An optional second argument specifies a CSV report path. The script exits with a nonzero status if any scenario fails.
 
-### Live results with Gemini 3.1 Flash-Lite enabled
+### Gemini latency and reliability on production
+
+All five previous timeout or network fallbacks (15, 16, 19, 32 and 34) reached Gemini on the current deployment. Intent 3 reached the six-second model deadline and passed with local rules. Intent 4 took the direct clarification path. The same five catalogue requests missed their targets as in the original run. All runs had zero detected constraint violations.
+
+| Build and chat report | Passed | Gemini replies | Timeout or network fallbacks | Mean | Median | P95 | Max | MCP |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [Previous production](results/live-gemini-enabled.csv) | 35/40 | 34 | 5 | 2.954 s | 2.271 s | 5.969 s | 6.672 s | [15/15](results/mcp-gemini-enabled.csv) |
+| [Sequential retry](results/live-latency.csv) | 35/40 | 38 | 1 | 2.634 s | 2.071 s | 4.504 s | 12.152 s | [15/15](results/mcp-latency.csv) |
+| [Overlapping requests](results/live-bounded.csv) | 34/40 | 37 | 0 | 2.821 s | 2.294 s | 6.260 s | 6.988 s | [15/15](results/mcp-bounded.csv) |
+| [Current production](results/live-pooled.csv) | 35/40 | 38 | 1 | 2.776 s | 2.043 s | 6.367 s | 7.318 s | [15/15](results/mcp-pooled.csv) |
+
+The current build cut mean end-to-end time by 6% and median time by 10%. The 95th percentile and maximum increased. P95 uses the 38th fastest time out of 40. Each run used the same 6.5-second minimum interval between starts. These single runs include network and tool time and can vary with provider load. Only the newer builds recorded interpreter time separately, so a Gemini-only speedup cannot be inferred.
+
+The current run averaged 1.687 seconds inside the interpreter across 39 eligible requests, with 52 outbound attempts including 13 backups. The average was 3.50 commerce tool calls per intent. Estimated model cost is $0 on the free tier, subject to quota and project billing settings. The SDK smoke test and 40 local tests passed.
+
+We dropped sequential retries after a 12.152-second wait. The current [interpreter](gemini.py) shares connections and permits one backup after two seconds within a single six-second deadline. It never retries commerce actions. The intermediate overlapping build inferred North Indian cuisine for a Jain lunch and missed intent 2. The planner now ignores that inferred filter on generic meals and the request passed. See [architecture](ARCHITECTURE.md) for retry limits and validation.
+
+### Earlier live results with Gemini 3.1 Flash-Lite enabled
 
 The [production chat run](results/live-gemini-enabled.csv) passed **35/40 (87.5%)** with **zero detected violations** and 3.50 tool calls per intent. Gemini interpreted 34 requests, five used deterministic fallback after a timeout or network error, and one went directly to a clarification. Mean time rose from 0.976 s to 2.954 s. All 40 pass/fail outcomes matched the baseline. The five misses were catalogue gaps in cases 5, 15, 20, 29 and 34. Estimated model cost is $0 on the free tier. Billing was not independently verified.
 

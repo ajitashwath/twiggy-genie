@@ -1,3 +1,4 @@
+import asyncio
 import json
 from concurrent.futures import ThreadPoolExecutor
 
@@ -289,8 +290,9 @@ def provider(monkeypatch):
         async def fake(self, url, **kwargs):
             assert url == gemini.ENDPOINT
             calls.append(kwargs["json"])
-            if reply == "timeout":
+            if reply == "timeout" or (reply == "recover" and len(calls) == 1):
                 raise httpx.ReadTimeout("simulated")
+            data = {"action": "meal", "dish": "dosa"} if reply == "recover" else reply
             status = reply if isinstance(reply, int) else 200
             return httpx.Response(
                 status,
@@ -299,7 +301,7 @@ def provider(monkeypatch):
                     "candidates": [
                         {
                             "finishReason": "STOP",
-                            "content": {"parts": [{"text": json.dumps(reply)}]},
+                            "content": {"parts": [{"text": json.dumps(data)}]},
                         }
                     ]
                 },
@@ -348,6 +350,7 @@ def test_provider_fallback(client, provider, reply, reason):
     assert route(chat(client, "Dosa under 350"))["reason"] == reason
     assert client.get("/api/cart").json()["items"]
     assert not client.get("/api/orders").json()
+    assert len(calls) == (2 if reply in ("timeout", 503) else 1)
     if reply == 429:
         assert route(chat(client, "make it two"))["reason"] == "cooldown"
         assert len(calls) == 1
@@ -378,3 +381,72 @@ def test_private_requests(client, provider):
     r = client.post("/api/chat", json={"message": "dosa", "local_only": True})
     assert route([json.loads(x) for x in r.text.splitlines()])["reason"] == "local_only"
     assert not calls
+
+
+def test_retry_only_interpretation(client, provider):
+    calls = provider("recover")
+    events = chat(client, "crispy lentil crepe")
+    info = route(events)
+    assert info["source"] == "gemini" and info["attempts"] == 2
+    assert info["retry_reason"] == "ReadTimeout" and calls[0] == calls[1]
+    assert (
+        sum(e["event"] == "tool" and e["data"]["name"] == "add_to_cart" for e in events)
+        == 1
+    )
+    assert not client.get("/api/orders").json()
+    chat(client, "yes")
+    assert len(calls) == 2 and len(client.get("/api/orders").json()) == 1
+
+
+@pytest.mark.parametrize("stall_both", [False, True])
+def test_slow_interpretation(client, provider, monkeypatch, stall_both):
+    monkeypatch.setattr(gemini, "BACKUP_DELAY", 0.015)
+    monkeypatch.setattr(gemini, "DEADLINE", 0.25)
+    provider({"action": "meal", "dish": "dosa"})
+    fast = httpx.AsyncClient.post
+    started = []
+    cancelled = []
+
+    async def slow(self, *args, **kwargs):
+        started.append(1)
+        if len(started) == 1 or stall_both:
+            try:
+                await asyncio.sleep(5)
+            except asyncio.CancelledError:
+                cancelled.append(1)
+                raise
+        return await fast(self, *args, **kwargs)
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", slow)
+    events = chat(client, "Dosa under 350")
+    info = route(events)
+    assert info["attempts"] == 2 and info["retry_reason"] == "slow_response"
+    assert info["source"] == ("rules" if stall_both else "gemini")
+    assert len(cancelled) == (2 if stall_both else 1)
+    assert len(client.get("/api/cart").json()["items"]) == 1
+    assert not client.get("/api/orders").json()
+
+
+def test_no_invented_regional_filter(client, provider):
+    login(client, city="Mumbai", diet="jain")
+    provider({"action": "meal", "preference": "light", "cuisine": "North Indian"})
+    events = chat(client, "get me a light jain lunch")
+    assert any(e["event"] == "preview" for e in events)
+    assert not client.get("/api/orders").json()
+
+
+def test_transient_503(client, provider, monkeypatch):
+    provider({"action": "meal", "dish": "dosa"})
+    fast = httpx.AsyncClient.post
+    calls = []
+
+    async def transient(self, url, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            return httpx.Response(503, request=httpx.Request("POST", url))
+        return await fast(self, url, **kwargs)
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", transient)
+    info = route(chat(client, "Dosa under 350"))
+    assert info["source"] == "gemini" and info["retry_reason"] == "http_503"
+    assert len(calls) == 2

@@ -93,6 +93,7 @@ def evaluate(case):
                     send("yes")
                 orders = client.get("/api/orders").json()
                 ok = ok and len(orders) == 1 and orders[0]["items"] == items
+        info = next((e["data"] for e in events if e["event"] == "interpreter"), {})
         return (
             case["id"],
             bool(ok and not violations),
@@ -100,14 +101,10 @@ def evaluate(case):
             sum(i["event"] == "tool" for i in events),
             time.perf_counter() - start,
             reply[:65],
-            next(
-                (
-                    e["data"].get("reason", e["data"]["source"])
-                    for e in events
-                    if e["event"] == "interpreter"
-                ),
-                "direct",
-            ),
+            info.get("elapsed_ms", ""),
+            info.get("attempts", 0),
+            info.get("retry_reason") or "",
+            info.get("reason", info.get("source", "direct")),
         )
 
 
@@ -126,7 +123,7 @@ if __name__ == "__main__":
     else:
         with ThreadPoolExecutor(4) as pool:
             rows = list(pool.map(evaluate, cases))
-    for i, ok, v, n, t, r, source in rows:
+    for i, ok, v, n, t, r, ms, attempts, retry, source in rows:
         print(i, "PASS" if ok else "FAIL", v, n, round(t, 3), source, r)
     if len(sys.argv) > 2:
         with open(sys.argv[2], "w", encoding="utf8", newline="") as report:
@@ -139,11 +136,24 @@ if __name__ == "__main__":
                     "tool_calls",
                     "seconds",
                     "interpreter",
+                    "interpreter_ms",
+                    "attempts",
+                    "retry_reason",
                 ]
             )
-            for i, ok, v, n, t, _, route in rows:
+            for i, ok, v, n, t, _, ms, attempts, retry, route in rows:
                 writer.writerow(
-                    [i, "PASS" if ok else "FAIL", ", ".join(v), n, round(t, 3), route]
+                    [
+                        i,
+                        "PASS" if ok else "FAIL",
+                        ", ".join(v),
+                        n,
+                        round(t, 3),
+                        route,
+                        ms,
+                        attempts,
+                        retry,
+                    ]
                 )
     sources = Counter(row[-1] for row in rows)
     print("Interpretation routes", dict(sources))
