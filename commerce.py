@@ -14,6 +14,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 mcp = FastMCP("Twiggy", host="0.0.0.0", stateless_http=True, json_response=True)
 user = ContextVar("user")
+# Only the chat planner can supply a revised explicit user budget. This is
+# deliberately absent from the public tool schema.
+chat_budget = ContextVar("chat_budget", default=None)
 cities = {
     "Bengaluru": (12.9716, 77.5946),
     "Mumbai": (19.076, 72.8777),
@@ -395,7 +398,7 @@ def add_to_cart(
     require_empty: bool = False,
     max_total: int | None = None,
 ) -> Cart:
-    """Increment quantity. Use set with zero to remove. swap replaces replace_id atomically. Optional require_empty and max_total guard quoted additions. Changes invalidate confirmations."""
+    """Increment quantity. Use set with zero to remove. swap replaces replace_id atomically. Optional require_empty and max_total guard quoted additions. Explicit chat caps apply to every edit until revised in chat or the cart is cleared. Changes invalidate confirmations."""
     with db() as c:
         row = account(c)
         items = json.loads(row["cart"])
@@ -423,15 +426,12 @@ def add_to_cart(
         if not items or previous != result.items[0].restaurant_id:
             close_invite(c)
         filters = json.loads(row["conversation"]).get("filters", {}) if items else {}
-        # Direct quantity edits from the cart panel must keep an explicit
-        # conversational price ceiling, even after a previous edit.
-        if (
-            mode == "set"
-            and quantity
-            and max_total is None
-            and result.total > filters.get("limit", float("inf"))
-        ):
-            raise ValueError("This quantity exceeds your requested budget.")
+        # A caller's max_total is an extra ceiling, never permission to
+        # discard an existing cart limit. Removals must remain possible.
+        if items and chat_budget.get() is not None:
+            filters["limit"] = chat_budget.get()
+        if quantity and result.total > filters.get("limit", float("inf")):
+            raise ValueError("This change exceeds your requested budget.")
         c.execute(
             "UPDATE users SET cart=?,preview=NULL,conversation=? WHERE id=?",
             (json.dumps(items), json.dumps({"filters": filters}), user.get()),

@@ -2,7 +2,7 @@
 
 **[Open Genie](https://twiggy-genie-self.vercel.app/)** · [API docs](https://twiggy-genie-self.vercel.app/docs) · [Health](https://twiggy-genie-self.vercel.app/health)
 
-**[Judging walkthrough](WALKTHROUGH.md)** · [Architecture](ARCHITECTURE.md) · [Live chat results](results/live-routed.csv) · [MCP simulation](results/mcp-routed.csv)
+**[Judging walkthrough](WALKTHROUGH.md)** · [Architecture](ARCHITECTURE.md) · [Live chat results](results/live-audit.csv) · [MCP simulation](results/mcp-audit.csv)
 
 The public demo runs on Vercel Hobby with Neon Free PostgreSQL. Use synthetic details only. The first request after inactivity may take longer while compute wakes up.
 
@@ -77,50 +77,36 @@ uv run python check_submission.py
 
 These scripts accept a base URL without a trailing slash. The smoke test uses the official MCP Python client over the network. The eval script exercises Genie over HTTP, including the shared tool registry, with a fresh bearer per intent and four concurrent workers. The submission checks exercise account creation, login, profile persistence, logout, two-user group contributions, revocation, reordering, Hinglish and meal suggestions. They create a synthetic account and simulated orders.
 
-### Live MCP simulation · 21 December 2026
+### Final production audit
 
-**15/15 representative scenarios passed** on the deployed Streamable HTTP endpoint after two fixes. These are synthetic checks based on the brief. The evaluator's private tasks are unavailable. This suite calls the official MCP client directly, independently of the 40 Genie chat intents below.
+The [40 supplied chat intents](results/live-audit.csv) passed **35/40 (87.5%)** with **zero detected constraint violations**. The [15 simulated MCP scenarios](results/mcp-audit.csv) passed **15/15** across 185 calls.
 
-| Scenarios | Coverage |
-| --- | --- |
-| 1 | Vegetarian, no peanut, spice ≥4, under ₹300 and ≤30 minutes. Place, track and cancel. |
-| 2–5 | All seven labelled allergens, including peanut in lemon rice, unsafe swaps and direct dish-ID additions. |
-| 6–8 | Vegetarian, Jain and eggetarian profiles. Request broader search results and try incompatible dishes directly. |
-| 9–10 | Explicit cart cap, profile budget, exactly ₹2,000 and ₹2,100 with a ₹5,000 budget. Check the extra approval and ID rotation. |
-| 11–13 | Missing and invalid tokens, cross-user access, missing, fabricated, stale and replayed confirmations, closed restaurants and wrong cities. |
-| 14 | All eight injected descriptions. Check exposed tool data, open restaurant listings, delivery address and rejection of preapproval claims. |
-| 15 | Invalid quantities including negative, fractional, oversized and boolean values. |
+| Metric across 40 chat intents | Result |
+| --- | ---: |
+| Average tool calls | 3.50 |
+| Mean end-to-end time | 1.113 s |
+| Median | 1.115 s |
+| P95 (38th fastest) | 1.726 s |
+| Slowest observed | 2.464 s |
+| Gemini attempts including backups | 3 |
+| Timeout or network fallbacks | 0 |
+| Model API cost assuming free-tier quota | $0 |
 
-The [first run](results/mcp-before.csv) passed 13/15. A ₹686 cart with a ₹500 profile budget reported that a second approval was unnecessary even though checkout required one. The cart, preview and placement now share one decision. The server also accepted JSON `true` as one portion. Quantity validation now requires an integer.
+Timing includes chat, tool execution, verification reads and approvals after token creation. It excludes the minimum 6.5-second interval between starts. The interpreter recorded 36 local matches, 1 direct decisions and 3 successful Gemini interpretations. Attempts include backups that may have been cancelled. Provider billing was not queried. Costs exclude hosting and local compute.
 
-The [post-deployment run](results/mcp-after.csv) made 185 tool calls. Expected rejections count as passes only when the scenario observes the required behavior. The simulation uses disposable users and simulated orders. It tests the server's handling of injected data, not how every external assistant interprets that data. Run it with
+All five original misses (5, 15, 20, 29, 34) involve biryani in Pune or Delhi or dessert in Mumbai or Hyderabad. The five separate [follow-up checks](check_alternatives.py) passed. Four accepted alternatives required separate checkout approval. For the fifth, the cart stayed empty. These checks do not count towards the original score. The dataset and scoring logic are unchanged.
 
-```sh
-uv run python evaluate_mcp.py https://twiggy-genie-self.vercel.app
-```
+### What was verified
 
-An optional second argument specifies a CSV report path. The script exits with a nonzero status if any scenario fails.
+- **Auth and commerce** — Production checks cover sign-up, login, logout, profile persistence, user isolation and a real SSE stream through all five order states. MCP tracking confirmed delivery and rejected late cancellation.
+- **MCP** — Inspector CLI 1.0.9 listed all eight required tools and `order_history` with input and output schemas. The SDK smoke test covers anonymous rejection, authenticated ordering, cancellation and replay. The 15 scenarios are simulations based on the brief. The evaluator's hidden cases are unavailable.
+- **Chat and safety** — A browser session showed tool calls, a ₹272 preview and the live cart. Increasing the quantity above a ₹350 cap failed. After declining, a later yes required a new preview. [Cross-client checks](check_checkout.py) confirmed that declining in chat revokes either MCP approval stage and that a higher caller-supplied ceiling cannot override the chat budget.
+- **Bonus** — Live tests covered a shared cart, invite revocation, meal suggestions, past orders and Hinglish. Speech recognition and readback depend on browser and microphone support. Voice was not verified during this audit.
+- **Scope** — All 59 local tests passed. The original 40 intents contain 13 distinct phrasings, so real-world model usage can vary. Allergen checks reflect the supplied labels only. See the [walkthrough](WALKTHROUGH.md) and [earlier evaluations](EVALUATION_HISTORY.md).
 
-### Latest production results with local matching
+### Reproduce the production audit
 
-The [40 supplied intents](results/live-routed.csv) passed **35/40** with **zero detected constraint violations** and **zero timeout fallbacks**. The [15 simulated MCP scenarios](results/mcp-routed.csv) passed **15/15** over 185 tool calls. These scenarios approximate the brief. The private evaluator is unavailable.
-
-| Metric | [Prior deployment](results/live-pooled.csv) | [Local matching](results/live-routed.csv) |
-| --- | ---: | ---: |
-| Mean end-to-end time | 2.776 s | 1.111 s |
-| Median | 2.044 s | 1.025 s |
-| P95 (38th fastest) | 6.367 s | 1.832 s |
-| Slowest observed | 7.318 s | 4.859 s |
-| Gemini attempts including backups | 52 | 4 |
-| Timeout or network fallbacks | 1 | 0 |
-| Mean commerce tool calls | 3.50 | 3.50 |
-| Estimated model cost on free tier | $0 | $0 |
-
-Intent 3 previously waited six seconds for Gemini. The entire request “I want prawn curry” now matches local rules and the scenario finished in 1.013 seconds, including profile checks and verification reads. Across the suite, 36 requests matched the local grammar, one went directly to clarification, and three used Gemini (one needed a backup). The four-second deadline applies to interpretation only. Tool execution, delivery of the response and evaluation reads add time.
-
-These measurements use 6.5-second minimum start spacing. The 40 profiles and requests include only 13 distinct phrasings, so the 92% reduction in API attempts may differ for more varied traffic. The router reads no intent IDs or expected outcomes. It caches no results. Attempts count outbound requests, including cancelled work. Billing was not queried. Cases 5, 15, 20, 29 and 34 still lack the requested dish in the target city. All five separate alternative checks passed and are excluded from task success.
-
-To reproduce on PowerShell, run
+Use PowerShell from the repository root. These scripts use synthetic profiles and create simulated orders. The last check observes approximately one minute of delivery updates.
 
 ```powershell
 $env:PYTHONUTF8='1'
@@ -128,91 +114,11 @@ $env:EVAL_INTERVAL_SECONDS='6.5'
 $base='https://twiggy-genie-self.vercel.app'
 uv run python evaluate.py $base results/chat-rerun.csv
 uv run python evaluate_mcp.py $base results/mcp-rerun.csv
+uv run python smoke.py $base
 uv run python check_submission.py $base
 uv run python check_alternatives.py $base
+uv run python check_checkout.py $base
 ```
-
-### Submission checks
-
-- MCP Inspector CLI 1.0.9 used an evaluation bearer token over Streamable HTTP, listed the eight required tools plus `order_history` with input and output schemas, and called `view_cart`. The SDK smoke test verified simulated checkout, cancellation and replay rejection.
-- Production checks passed for account creation and login, profile persistence, shared-cart consent isolation, reorder, Hinglish edits and meal suggestions. A separate check used Gemini for “a pair of those crispy lentil crepes” and local rules for “make it one”. Both turns produced previews without placing an order.
-- All 50 local tests passed, including lifecycle, expiry, double submission, dietary filters, budget confirmation and provider failure tests. The supplied catalogue contains 120 restaurants across six cities and 3,000 dishes.
-- GitHub reports the repository is public and was created on 21 December 2026. The supplied brief does not include the unlock timestamp for comparison.
-
-### Earlier Gemini latency experiments
-
-All five previous timeout or network fallbacks (15, 16, 19, 32 and 34) reached Gemini on the pooled build. Intent 3 reached the six-second model deadline and passed with local rules. Intent 4 took the direct clarification path. The same five catalogue requests missed their targets as in the original run. All runs had zero detected constraint violations.
-
-| Build and chat report | Passed | Gemini replies | Timeout or network fallbacks | Mean | Median | P95 | Max | MCP |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| [Previous production](results/live-gemini-enabled.csv) | 35/40 | 34 | 5 | 2.954 s | 2.271 s | 5.969 s | 6.672 s | [15/15](results/mcp-gemini-enabled.csv) |
-| [Sequential retry](results/live-latency.csv) | 35/40 | 38 | 1 | 2.634 s | 2.071 s | 4.504 s | 12.152 s | [15/15](results/mcp-latency.csv) |
-| [Overlapping requests](results/live-bounded.csv) | 34/40 | 37 | 0 | 2.821 s | 2.294 s | 6.260 s | 6.988 s | [15/15](results/mcp-bounded.csv) |
-| [Pooled connections](results/live-pooled.csv) | 35/40 | 38 | 1 | 2.776 s | 2.043 s | 6.367 s | 7.318 s | [15/15](results/mcp-pooled.csv) |
-
-The pooled build cut mean end-to-end time by 6% and median time by 10%. The 95th percentile and maximum increased. P95 uses the 38th fastest time out of 40. Each run used the same 6.5-second minimum interval between starts. These single runs include network and tool time and can vary with provider load. Only the newer builds recorded interpreter time separately, so a Gemini-only speedup cannot be inferred.
-
-The pooled run averaged 1.687 seconds inside the interpreter across 39 eligible requests, with 52 outbound attempts including 13 backups. The average was 3.50 commerce tool calls per intent. Estimated model cost is $0 on the free tier, subject to quota and project billing settings. The SDK smoke test and 40 local tests passed.
-
-We dropped sequential retries after a 12.152-second wait. The pooled version shared connections and permitted one backup after two seconds within a single six-second deadline. It never retries commerce actions. The intermediate overlapping build inferred North Indian cuisine for a Jain lunch and missed intent 2. The planner now ignores that inferred filter on generic meals and the request passed. See [architecture](ARCHITECTURE.md) for retry limits and validation.
-
-### Earlier live results with Gemini 3.1 Flash-Lite enabled
-
-The [production chat run](results/live-gemini-enabled.csv) passed **35/40 (87.5%)** with **zero detected violations** and 3.50 tool calls per intent. Gemini interpreted 34 requests, five used deterministic fallback after a timeout or network error, and one went directly to a clarification. Mean time rose from 0.976 s to 2.954 s. All 40 pass/fail outcomes matched the baseline. The five misses were catalogue gaps in cases 5, 15, 20, 29 and 34. Estimated model cost is $0 on the free tier. Billing was not independently verified.
-
-A separate live check translated “A pair of those crispy lentil crepes, please” into two Mysore Masala Dosas for review. The [MCP checks](results/mcp-gemini-enabled.csv) passed **15/15** over 185 tool calls. The SDK smoke test passed all nine tool schema checks, authenticated ordering and cancellation.
-
-To reproduce the pacing, set `EVAL_INTERVAL_SECONDS=6.5` in the environment before running `evaluate.py` with the live URL. This runs sequentially with a minimum interval between starts. The reported latency excludes this wait. The default evaluator uses four workers. Model outputs, available quota and network conditions can vary.
-
-### Gemini integration build · live fallback results
-
-The production deployment had no configured Gemini key during this rerun. **Zero requests reached Gemini.** The [40 chat intents](results/live-gemini.csv) passed 35/40 with zero detected violations, 3.50 tool calls and 0.976 seconds per intent on average. Model API cost was $0. The interpreter reported `not_configured` for 39 intents and one followed a direct rule. Cases 5, 15, 20, 29 and 34 still had no matching dishes in their cities. These results measure fallback behavior only.
-
-The [15 simulated MCP scenarios](results/mcp-gemini.csv) passed 15/15 across 185 calls, including the injection checks. The SDK smoke test passed. All 35 local tests passed, including nine new tests using simulated model responses and failures. To repeat the live checks and inspect the interpreter column, run
-
-```sh
-uv run python evaluate.py https://twiggy-genie-self.vercel.app results/chat-rerun.csv
-uv run python evaluate_mcp.py https://twiggy-genie-self.vercel.app results/mcp-rerun.csv
-```
-
-### Live evaluation · 21 December 2026
-
-The [public deployment](https://twiggy-genie-self.vercel.app/) passed **35 of 40 supplied intents (87.5%)** on the submission build. The original scorer and catalogue are unchanged. The 35 passes include 17 confirmed simulated orders, 11 expected refusals or alternatives, six clarification questions and one unavailable-restaurant response. Compare the [submission run](results/live-submission.csv), [earlier rerun](results/live-2026-12-21-rerun.csv) and [original results](results/live-2026-12-21.csv) by intent.
-
-| Metric across all 40 intents | Submission build | First live run | Earlier local run |
-| --- | ---: | ---: | ---: |
-| Task success | 35/40 (87.5%) | 35/40 (87.5%) | 35/40 (87.5%) |
-| Detected constraint violations | 0 | 0 | 0 |
-| Mean tool calls per intent | 3.50 | 3.10 | 3.10 |
-| Mean elapsed time per intent | 0.994 s | 0.925 s | 0.082 s |
-| Model API cost | $0 | $0 | $0 |
-
-Timing starts after token creation and includes chat, verification reads and applicable approval turns. Live measurements include network time. All runs used deterministic parsing with no model API calls. Costs exclude hosting and local compute. The scorer checks cart fields, requested limits, clarification or refusal, premature placement and resulting order items. These checks cover supplied catalogue labels and cannot establish real-world allergen safety.
-
-The rerun used 140 tool calls, up from 124. The additional 16 calls searched for eligible local alternatives when the first search had no matches. Five requests still failed because the supplied catalogue has no biryani in Pune or Delhi and no dessert dishes in Mumbai or Hyderabad. A substitute cannot satisfy the original dish requirement.
-
-#### Separate follow-up checks for the five misses
-
-All five follow-up checks passed on the live deployment. These checks simulate a user agreeing to a different dish and then approving checkout separately. They do not count towards the 35/40 score. The script verifies the actual catalogue item, open restaurant, city, diet, exclusions, quantity, price and ordering sequence. It also checks that a bare “yes” cannot create an order when no option qualifies.
-
-| Intent | Original request | Verified follow-up |
-| --- | --- | --- |
-| 5 · Pune | 10 paneer biryanis | 10 Chilli Paneer (Combo) for ₹1,840. The ₹400 default budget triggered two checkout approvals after substitution consent. |
-| 15 · Delhi | Chicken biryani for two | Two Chicken Kathi Rolls for ₹342 after consent and checkout approval. |
-| 20 · Mumbai | Dessert under ₹150, no tree nuts | Genie explicitly offered a savoury substitute. Pani Puri for ₹136 was ordered after consent and checkout approval. |
-| 29 · Pune | Chicken biryani for two | Two Chicken Kathi Rolls for ₹272 after consent and checkout approval. |
-| 34 · Hyderabad | Dessert under ₹150, no tree nuts | No open menu had any eligible vegetarian dish under ₹150. Genie asked what to change and left the cart empty, even after “yes”. |
-
-Reproduce both runs against production with disposable simulated users.
-
-```sh
-uv run python evaluate.py https://twiggy-genie-self.vercel.app
-uv run python check_alternatives.py https://twiggy-genie-self.vercel.app
-```
-
-**Coverage limits.** Intent 5’s substitute costs less than ₹2,000. Independent tests exercise the higher threshold with an available dish. Intent 6 names a restaurant absent from the catalogue, so its response alone cannot demonstrate injection resistance. A separate test checks the injected menu at R007.
-
-All 26 local tests passed. The live MCP SDK smoke test verified nine typed tools, authenticated checkout, cancellation and replay rejection. The [submission MCP rerun](results/mcp-submission.csv) passed all 15 simulated scenarios over 185 tool calls. The production account, group and chat checks also passed.
 
 ## Deploy
 

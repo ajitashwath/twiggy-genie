@@ -487,3 +487,50 @@ def test_unknown_modifiers_are_not_simple(message):
     from agent import understood_locally
 
     assert not understood_locally(message)
+
+
+@pytest.mark.parametrize(
+    "decline", ["no", "no thanks", "don't place it", "order mat karo"]
+)
+def test_decline_revokes_existing_mcp_preview(client, decline):
+    key = preview(client)
+    chat(client, decline)
+    assert place(client, key).status_code == 400
+    assert client.get("/api/cart").json()["items"]
+    assert not client.get("/api/orders").json()
+
+
+def test_decline_revokes_second_approval(client):
+    first = preview(client, 20)
+    second = place(client, first).json()["confirmation_id"]
+    chat(client, "no")
+    assert place(client, second).status_code == 400
+    assert not client.get("/api/orders").json()
+
+
+@pytest.mark.parametrize("mode", ["add", "set", "swap"])
+def test_chat_cap_applies_to_all_external_edits(client, mode):
+    chat(client, "Dosa under 350")
+    item = client.get("/api/cart").json()["items"][0]
+    change = tool(
+        client,
+        "add_to_cart",
+        dish_id=item["id"],
+        quantity=5,
+        mode=mode,
+        replace_id=item["id"],
+        max_total=10000,
+    )
+    assert change.status_code == 400
+    assert client.get("/api/cart").json()["items"] == [item]
+    chat(client, "make it two under 900")
+    assert client.get("/api/cart").json()["items"][0]["quantity"] == 2
+
+
+def test_decline_while_editing_keeps_budget(client):
+    chat(client, "Dosa under 350")
+    item = client.get("/api/cart").json()["items"][0]
+    chat(client, "no thanks")
+    assert (
+        tool(client, "add_to_cart", dish_id=item["id"], quantity=5).status_code == 400
+    )

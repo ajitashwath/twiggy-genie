@@ -10,6 +10,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from commerce import (
     account,
     allergens,
+    chat_budget,
     db,
     dishes,
     matches_request,
@@ -179,6 +180,8 @@ def understood_locally(text):
 
 
 async def respond(message, emit, *, client, local_only=False):
+    revised_budget = None
+
     async def call(name, **kwargs):
         await emit(
             "tool",
@@ -187,8 +190,12 @@ async def respond(message, emit, *, client, local_only=False):
                 "args": {k: v for k, v in kwargs.items() if k != "confirmation_id"},
             },
         )
-        _, result = await mcp.call_tool(name, kwargs)
-        return result
+        marker = chat_budget.set(revised_budget)
+        try:
+            _, result = await mcp.call_tool(name, kwargs)
+            return result
+        finally:
+            chat_budget.reset(marker)
 
     with db() as c:
         p = profile(c)
@@ -221,11 +228,29 @@ async def respond(message, emit, *, client, local_only=False):
             return result["message"]
         return "Order placed! I’ll post delivery updates here."
     filters = state.get("filters", {})
-    remember({"filters": filters})
-    if t in ("no", "stop", "nope", "nahi", "nahin", "never mind") or re.search(
+    if t in (
+        "no",
+        "no thanks",
+        "no thank you",
+        "cancel checkout",
+        "stop",
+        "nope",
+        "nahi",
+        "nahin",
+        "never mind",
+    ) or re.search(
         r"\b(?:do not|don't|don’t|mat) (?:place|order|add|confirm|buy)\b|order mat", t
     ):
+        # Revocation covers both direct MCP previews and second approvals.
+        with db() as c:
+            row = account(c)
+            retained = json.loads(row["conversation"]).get("filters", {})
+            c.execute(
+                "UPDATE users SET preview=NULL, conversation=? WHERE id=?",
+                (json.dumps({"filters": retained}), user.get()),
+            )
         return "I’ve paused checkout. Your cart is unchanged."
+    remember({"filters": filters})
     cancel = bool(
         re.fullmatch(
             r"(?:please )?cancel(?: (?:my |the |last )?(?:last )?order)?(?: please)?", t
@@ -422,6 +447,8 @@ async def respond(message, emit, *, client, local_only=False):
         if swap and not has_count:
             n = target["quantity"]
     budget = filters.get("limit")
+    if "limit" in constraints(t, {}):
+        revised_budget = budget
     remaining = (
         (budget if budget is not None else p.budget)
         - current["total"]
